@@ -47,6 +47,8 @@ export default function Inventory() {
   const [productUnitsMap, setProductUnitsMap] = useState<Record<string, ProductUnit[]>>({});
 
   const [variantsMap, setVariantsMap] = useState<Record<string, ProductVariant[]>>({});
+  // variant_id -> godown_id -> quantity
+  const [variantGodownMap, setVariantGodownMap] = useState<Record<string, Record<string, number>>>({});
   const [expandedVariantProduct, setExpandedVariantProduct] = useState<string | null>(null);
   const [editingVariants, setEditingVariants] = useState<(ProductVariant & { godown_stocks: Record<string, number> })[]>([]);
   const [originalVariantIds, setOriginalVariantIds] = useState<string[]>([]);
@@ -107,7 +109,7 @@ export default function Inventory() {
     const [productsRes, godownsRes, godownStockRes, unitsRes, variantsRes] = await Promise.all([
       runQueryWithGlobalRecovery(() => supabase.from('products').select('*').eq('is_active', true).order('name', { ascending: true }), { label: 'inventory-products' }),
       runQueryWithGlobalRecovery(() => supabase.from('godowns').select('*').eq('is_active', true).order('name'), { label: 'inventory-godowns' }),
-      runQueryWithGlobalRecovery(() => supabase.from('godown_stock').select('product_id, variant_id, quantity'), { label: 'inventory-godown-stock' }),
+      runQueryWithGlobalRecovery(() => supabase.from('godown_stock').select('product_id, variant_id, godown_id, quantity'), { label: 'inventory-godown-stock' }),
       runQueryWithGlobalRecovery(() => supabase.from('product_units').select('*').order('created_at', { ascending: false }), { allowEmpty: true, label: 'inventory-product-units' }),
       runQueryWithGlobalRecovery(() => supabase.from('product_variants').select('*').eq('is_active', true).order('name'), { allowEmpty: true, label: 'inventory-variants' }),
     ]);
@@ -145,10 +147,13 @@ export default function Inventory() {
     const stockRows = godownStockRes.data;
     const stockTotals: Record<string, number> = {};
     const variantStockTotals: Record<string, number> = {};
+    const varGodownMap: Record<string, Record<string, number>> = {};
     for (const row of stockRows) {
       stockTotals[row.product_id] = (stockTotals[row.product_id] || 0) + (row.quantity || 0);
       if (row.variant_id) {
         variantStockTotals[row.variant_id] = (variantStockTotals[row.variant_id] || 0) + (row.quantity || 0);
+        if (!varGodownMap[row.variant_id]) varGodownMap[row.variant_id] = {};
+        varGodownMap[row.variant_id][row.godown_id] = (varGodownMap[row.variant_id][row.godown_id] || 0) + (row.quantity || 0);
       }
     }
     const byProduct: Record<string, ProductUnit[]> = {};
@@ -175,6 +180,7 @@ export default function Inventory() {
     setProducts(merged);
     setProductUnitsMap(byProduct);
     setVariantsMap(byVariant);
+    setVariantGodownMap(varGodownMap);
     setGodowns(godownsRes.data);
     setLoading(false);
   };
@@ -1061,27 +1067,38 @@ export default function Inventory() {
                       </div>
                     </td>
                   </tr>
-                  {isVariant && isExpanded && pVariants.map(v => (
-                    <tr key={v.id} className="bg-blue-50/50 border-b border-blue-100">
-                      <td className="py-2 pl-16 pr-3">
-                        <div className="flex items-center gap-1.5">
-                          <Layers className="w-3 h-3 text-blue-400" />
-                          <p className="text-xs font-medium text-neutral-700">{v.name}</p>
-                          <p className="text-[10px] text-neutral-400">{v.sku}</p>
-                        </div>
-                      </td>
-                      <td className="py-2 px-3" />
-                      <td className="py-2 px-3 text-xs text-neutral-500">{p.unit}</td>
-                      <td className="py-2 px-3">
-                        {isAdmin && <p className="text-[10px] text-neutral-400">P: {formatCurrency(v.purchase_price)}</p>}
-                        <p className="text-xs font-semibold text-primary-700">S: {formatCurrency(v.selling_price)}</p>
-                      </td>
-                      <td className="py-2 px-3">
-                        <span className={`text-xs font-medium ${v.stock_quantity <= 0 ? 'text-error-600' : 'text-neutral-700'}`}>{v.stock_quantity}</span>
-                      </td>
-                      <td className="py-2 px-3" />
-                    </tr>
-                  ))}
+                  {isVariant && isExpanded && pVariants.map(v => {
+                    const vGodowns = variantGodownMap[v.id] || {};
+                    const activeGodowns = godowns.filter(g => (vGodowns[g.id] || 0) > 0);
+                    return (
+                      <tr key={v.id} className="bg-blue-50/50 border-b border-blue-100">
+                        <td className="py-2 pl-16 pr-3">
+                          <div className="flex items-center gap-1.5">
+                            <Layers className="w-3 h-3 text-blue-400" />
+                            <p className="text-xs font-medium text-neutral-700">{v.name}</p>
+                            <p className="text-[10px] text-neutral-400">{v.sku}</p>
+                          </div>
+                        </td>
+                        <td className="py-2 px-3" />
+                        <td className="py-2 px-3 text-xs text-neutral-500">{p.unit}</td>
+                        <td className="py-2 px-3">
+                          {isAdmin && <p className="text-[10px] text-neutral-400">P: {formatCurrency(v.purchase_price)}</p>}
+                          <p className="text-xs font-semibold text-primary-700">S: {formatCurrency(v.selling_price)}</p>
+                        </td>
+                        <td className="py-2 px-3">
+                          <div className="flex flex-col gap-0.5">
+                            <span className={`text-xs font-semibold ${v.stock_quantity <= 0 ? 'text-error-600' : 'text-neutral-800'}`}>{v.stock_quantity} total</span>
+                            {activeGodowns.length > 0 ? activeGodowns.map(g => (
+                              <span key={g.id} className="text-[10px] text-neutral-500">{g.name}: <span className="font-medium text-neutral-700">{vGodowns[g.id]}</span></span>
+                            )) : (
+                              <span className="text-[10px] text-neutral-400">No warehouse stock</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3" />
+                      </tr>
+                    );
+                  })}
                   </React.Fragment>
                 );
               })}
