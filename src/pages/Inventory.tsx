@@ -10,7 +10,7 @@ import ConfirmDialog from '../components/ui/ConfirmDialog';
 import type { Product, ProductUnit, ProductVariant, ProductType, StockMovement, Godown, ProductImage, ProductWebMeta } from '../types';
 import { fetchCompanies } from '../lib/companiesService';
 import type { Company } from '../lib/companiesService';
-import { processStockMovement, addGemPieces, removeGemPieces, updateGemPieceMetadata, markGemPiecesSold, setVariantGodownStock } from '../services/stockService';
+import { processStockMovement, addGemPieces, removeGemPieces, updateGemPieceMetadata, markGemPiecesSold, setVariantAllGodownStock, clearVariantAllGodownStock } from '../services/stockService';
 import { useToast } from '../components/ui/Toast';
 
 const CATEGORIES = ['All', 'Astro Products', 'Vastu Items', 'Healing Items', 'Gemstones', 'Crystals', 'Pyramids', 'Feng Shui', 'Vastu & Yantras', 'Handicraft', 'Dowsing', 'Services'] as const;
@@ -48,7 +48,7 @@ export default function Inventory() {
 
   const [variantsMap, setVariantsMap] = useState<Record<string, ProductVariant[]>>({});
   const [expandedVariantProduct, setExpandedVariantProduct] = useState<string | null>(null);
-  const [editingVariants, setEditingVariants] = useState<(ProductVariant & { godown_id?: string })[]>([]);
+  const [editingVariants, setEditingVariants] = useState<(ProductVariant & { godown_stocks: Record<string, number> })[]>([]);
   const [originalVariantIds, setOriginalVariantIds] = useState<string[]>([]);
   const [editingPieces, setEditingPieces] = useState<Array<{ id: string; weight: string; godown_id: string; isNew: boolean; removed: boolean }>>([]);
 
@@ -285,14 +285,22 @@ export default function Inventory() {
     }
     if (pType === 'variant') {
       const { data: vRows } = await supabase.from('product_variants').select('*').eq('product_id', p.id).eq('is_active', true).order('name');
-      const { data: vStock } = await supabase.from('godown_stock').select('variant_id, godown_id, quantity').eq('product_id', p.id);
-      const byVariant: Record<string, { godown_id: string; quantity: number }> = {};
+      const { data: vStock } = await supabase.from('godown_stock').select('variant_id, godown_id, quantity').eq('product_id', p.id).not('variant_id', 'is', null);
+      // Build per-variant map of godown => quantity
+      const byVariant: Record<string, Record<string, number>> = {};
       for (const s of (vStock || [])) {
         if (!s.variant_id) continue;
-        const prev = byVariant[s.variant_id];
-        if (!prev || (s.quantity || 0) > prev.quantity) byVariant[s.variant_id] = { godown_id: s.godown_id, quantity: s.quantity || 0 };
+        if (!byVariant[s.variant_id]) byVariant[s.variant_id] = {};
+        byVariant[s.variant_id][s.godown_id] = s.quantity || 0;
       }
-      const mappedVariants = ((vRows || []) as ProductVariant[]).map(v => ({ ...v, godown_id: byVariant[v.id]?.godown_id || getDefaultGodownId(godowns) }));
+      const mappedVariants = ((vRows || []) as ProductVariant[]).map(v => {
+        const existingStocks = byVariant[v.id] || {};
+        // Ensure all godowns are represented (default 0)
+        const godown_stocks: Record<string, number> = {};
+        godowns.forEach(g => { godown_stocks[g.id] = existingStocks[g.id] || 0; });
+        const totalQty = Object.values(godown_stocks).reduce((s, q) => s + q, 0);
+        return { ...v, stock_quantity: totalQty, godown_stocks };
+      });
       setEditingVariants(mappedVariants);
       setOriginalVariantIds(mappedVariants.map(v => v.id));
     } else {
@@ -537,33 +545,31 @@ export default function Inventory() {
         if (form.product_type === 'variant') {
           const currentIds = editingVariants.filter(v => v.id && !v.id.startsWith('new-')).map(v => v.id);
           const removedIds = originalVariantIds.filter(id => !currentIds.includes(id));
+          // Zero out and deactivate removed variants
           for (const removedId of removedIds) {
-            await setVariantGodownStock({ productId: editing.id, variantId: removedId, newGodownId: getDefaultGodownId(godowns), newQty: 0 });
+            await clearVariantAllGodownStock({ productId: editing.id, variantId: removedId });
             await supabase.from('product_variants').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', removedId);
           }
           for (const v of editingVariants) {
             let variantId = v.id;
+            const totalQty = Object.values(v.godown_stocks || {}).reduce((s, q) => s + (q || 0), 0);
             if (v.id && !v.id.startsWith('new-')) {
               await supabase.from('product_variants').update({
                 name: v.name, sku: v.sku,
                 purchase_price: v.purchase_price, selling_price: v.selling_price,
-                stock_quantity: v.stock_quantity, updated_at: new Date().toISOString(),
+                stock_quantity: totalQty, updated_at: new Date().toISOString(),
               }).eq('id', v.id);
             } else {
               const { data: ins } = await supabase.from('product_variants').insert({
                 product_id: editing.id, name: v.name, sku: v.sku || generateId('VAR'),
                 purchase_price: v.purchase_price, selling_price: v.selling_price,
-                stock_quantity: v.stock_quantity,
+                stock_quantity: totalQty,
               }).select('id').maybeSingle();
               if (ins?.id) variantId = ins.id;
             }
-            if (v.godown_id && variantId) {
-              await setVariantGodownStock({
-                productId: editing.id,
-                variantId,
-                newGodownId: v.godown_id,
-                newQty: v.stock_quantity || 0,
-              });
+            // Set stock per godown for this variant
+            if (variantId) {
+              await setVariantAllGodownStock({ productId: editing.id, variantId, godownStocks: v.godown_stocks || {} });
             }
           }
         }
@@ -611,22 +617,20 @@ export default function Inventory() {
 
           // Save new variants
           if (form.product_type === 'variant' && editingVariants.length > 0) {
-            const variantPayloads = editingVariants.map(v => ({
-              product_id: newProduct.id, name: v.name, sku: v.sku || generateId('VAR'),
-              purchase_price: v.purchase_price, selling_price: v.selling_price,
-              stock_quantity: v.stock_quantity,
-            }));
+            const variantPayloads = editingVariants.map(v => {
+              const totalQty = Object.values(v.godown_stocks || {}).reduce((s, q) => s + (q || 0), 0);
+              return {
+                product_id: newProduct.id, name: v.name, sku: v.sku || generateId('VAR'),
+                purchase_price: v.purchase_price, selling_price: v.selling_price,
+                stock_quantity: totalQty,
+              };
+            });
             const { data: insertedVariants } = await supabase.from('product_variants').insert(variantPayloads).select('id');
             for (let idx = 0; idx < editingVariants.length; idx++) {
               const v = editingVariants[idx];
               const inserted = (insertedVariants || [])[idx];
-              if (!inserted?.id || !v.godown_id || !v.stock_quantity) continue;
-              await setVariantGodownStock({
-                productId: newProduct.id,
-                variantId: inserted.id,
-                newGodownId: v.godown_id,
-                newQty: v.stock_quantity,
-              });
+              if (!inserted?.id) continue;
+              await setVariantAllGodownStock({ productId: newProduct.id, variantId: inserted.id, godownStocks: v.godown_stocks || {} });
             }
           }
           if (form.product_type !== 'variant') {
@@ -1324,46 +1328,63 @@ export default function Inventory() {
                   const nextIdx = v.length + 1;
                   const baseSku = form.sku?.trim();
                   const autoSku = baseSku ? `${baseSku}-${nextIdx}` : generateId('VAR');
+                  const emptyStocks: Record<string, number> = {};
+                  godowns.forEach(g => { emptyStocks[g.id] = 0; });
                   return [...v, {
                     id: `new-${Date.now()}`, product_id: editing?.id || '',
                     name: '', sku: autoSku, stock_quantity: 0,
                     purchase_price: 0, selling_price: 0, is_active: true,
-                    godown_id: getDefaultGodownId(godowns),
+                    godown_stocks: emptyStocks,
                   }];
                 })} className="btn-ghost text-xs py-1">
                   <Plus className="w-3 h-3" /> Add Variant
                 </button>
               </div>
-              <div className="border border-neutral-200 rounded-lg overflow-hidden">
-                <table className="w-full">
+              <div className="border border-neutral-200 rounded-lg overflow-hidden overflow-x-auto">
+                <table className="w-full min-w-max">
                   <thead className="bg-neutral-50">
                     <tr>
                       <th className="table-header text-left">Name</th>
                       {isAdmin && <th className="table-header text-right w-24">Buy (₹)</th>}
                       <th className="table-header text-right w-24">Sell (₹)</th>
-                      <th className="table-header text-right w-20">Stock</th>
-                      <th className="table-header text-left w-36">Warehouse</th>
+                      {godowns.map(g => (
+                        <th key={g.id} className="table-header text-right w-24">{g.name}</th>
+                      ))}
+                      <th className="table-header text-right w-16">Total</th>
                       <th className="table-header w-8" />
                     </tr>
                   </thead>
                   <tbody>
-                    {editingVariants.map((v, vi) => (
-                      <tr key={v.id} className="border-t border-neutral-100">
-                        <td className="px-2 py-1.5"><input value={v.name} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],name:toTitleCase(e.target.value)}; return n; })} className="input text-xs py-1" placeholder='e.g. 4 inch' /></td>
-                        {isAdmin && <td className="px-2 py-1.5"><input type="number" value={v.purchase_price} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],purchase_price:parseFloat(e.target.value)||0}; return n; })} className="input text-xs py-1 text-right" /></td>}
-                        <td className="px-2 py-1.5"><input type="number" value={v.selling_price} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],selling_price:parseFloat(e.target.value)||0}; return n; })} className="input text-xs py-1 text-right" /></td>
-                        <td className="px-2 py-1.5"><input type="number" value={v.stock_quantity} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],stock_quantity:parseFloat(e.target.value)||0}; return n; })} className="input text-xs py-1 text-right" /></td>
-                        <td className="px-2 py-1.5">
-                          <select value={v.godown_id || ''} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],godown_id:e.target.value}; return n; })} className="input text-xs py-1">
-                            {godowns.length === 0 && <option value="">(no godowns)</option>}
-                            {godowns.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5"><button onClick={() => setEditingVariants(vs => vs.filter((_,i)=>i!==vi))} className="text-neutral-400 hover:text-error-500"><X className="w-3.5 h-3.5" /></button></td>
-                      </tr>
-                    ))}
+                    {editingVariants.map((v, vi) => {
+                      const totalQty = Object.values(v.godown_stocks || {}).reduce((s, q) => s + (q || 0), 0);
+                      return (
+                        <tr key={v.id} className="border-t border-neutral-100">
+                          <td className="px-2 py-1.5"><input value={v.name} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],name:toTitleCase(e.target.value)}; return n; })} className="input text-xs py-1" placeholder='e.g. 4"' /></td>
+                          {isAdmin && <td className="px-2 py-1.5"><input type="number" value={v.purchase_price} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],purchase_price:parseFloat(e.target.value)||0}; return n; })} className="input text-xs py-1 text-right" /></td>}
+                          <td className="px-2 py-1.5"><input type="number" value={v.selling_price} onChange={e => setEditingVariants(vs => { const n=[...vs]; n[vi]={...n[vi],selling_price:parseFloat(e.target.value)||0}; return n; })} className="input text-xs py-1 text-right" /></td>
+                          {godowns.map(g => (
+                            <td key={g.id} className="px-2 py-1.5">
+                              <input
+                                type="number"
+                                min="0"
+                                value={v.godown_stocks?.[g.id] ?? 0}
+                                onChange={e => setEditingVariants(vs => {
+                                  const n = [...vs];
+                                  const stocks = { ...n[vi].godown_stocks, [g.id]: parseFloat(e.target.value) || 0 };
+                                  n[vi] = { ...n[vi], godown_stocks: stocks, stock_quantity: Object.values(stocks).reduce((s, q) => s + q, 0) };
+                                  return n;
+                                })}
+                                className="input text-xs py-1 text-right w-20"
+                              />
+                            </td>
+                          ))}
+                          <td className="px-2 py-1.5 text-right text-xs font-semibold text-neutral-700">{totalQty}</td>
+                          <td className="px-2 py-1.5"><button type="button" onClick={() => setEditingVariants(vs => vs.filter((_,i)=>i!==vi))} className="text-neutral-400 hover:text-error-500"><X className="w-3.5 h-3.5" /></button></td>
+                        </tr>
+                      );
+                    })}
                     {editingVariants.length === 0 && (
-                      <tr><td colSpan={isAdmin ? 5 : 4} className="px-3 py-4 text-center text-xs text-neutral-400">No variants yet. Click "Add Variant" to create one.</td></tr>
+                      <tr><td colSpan={isAdmin ? (4 + godowns.length) : (3 + godowns.length)} className="px-3 py-4 text-center text-xs text-neutral-400">No variants yet. Click "Add Variant" to create one.</td></tr>
                     )}
                   </tbody>
                 </table>

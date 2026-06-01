@@ -103,6 +103,7 @@ export async function processStockMovement({
       p_reference_id: reference_id ?? null,
       p_reference_number: reference_number ?? null,
       p_notes: notes ?? null,
+      p_variant_id: item.variant_id ?? null,
     });
     if (error) throw error;
   }
@@ -236,21 +237,19 @@ export async function revertGemPiecesSold(args: {
   if (error) throw error;
 }
 
-// ─── Variant stock helper ─────────────────────────────────────────────────────
+// ─── Variant stock helpers ────────────────────────────────────────────────────
 
 /**
- * Replace a variant's godown allocation with a new godown + quantity.
- * Zeroes out any existing rows for this variant (across all godowns) via
- * signed adjustments through the RPC, then sets the new allocation.
- * This is the only safe way to update variant stock from the UI.
+ * Set per-godown stock for a variant from a complete godownStocks map.
+ * Reads current DB state, computes the delta needed for each godown,
+ * and applies only the changes. This avoids the zero-then-set pattern
+ * which could fail if intermediate state goes negative.
  */
-export async function setVariantGodownStock(args: {
+export async function setVariantAllGodownStock(args: {
   productId: string;
   variantId: string;
-  newGodownId: string;
-  newQty: number;
+  godownStocks: Record<string, number>;
 }): Promise<void> {
-  // Read existing rows for this variant
   const { data: existing, error: fetchErr } = await supabase
     .from('godown_stock')
     .select('godown_id, quantity')
@@ -258,35 +257,62 @@ export async function setVariantGodownStock(args: {
     .eq('variant_id', args.variantId);
   if (fetchErr) throw fetchErr;
 
-  // Zero out each existing row
+  const currentMap: Record<string, number> = {};
   for (const row of existing || []) {
-    if ((row.quantity || 0) !== 0) {
-      await processStockMovement({
-        type: 'adjustment',
-        items: [{
-          product_id: args.productId,
-          godown_id: row.godown_id,
-          quantity: -(row.quantity || 0),
-          variant_id: args.variantId,
-        }],
-        reference_type: 'stock_edit',
-        notes: 'Variant stock reassignment',
-      });
-    }
+    currentMap[row.godown_id] = row.quantity || 0;
   }
 
-  // Set the new allocation
-  if (args.newQty > 0) {
+  // Collect all godown IDs from both current and target
+  const allGodownIds = new Set([...Object.keys(currentMap), ...Object.keys(args.godownStocks)]);
+
+  for (const godownId of allGodownIds) {
+    const target = args.godownStocks[godownId] ?? 0;
+    const current = currentMap[godownId] ?? 0;
+    const delta = target - current;
+    if (delta === 0) continue;
+
     await processStockMovement({
       type: 'adjustment',
-      items: [{
-        product_id: args.productId,
-        godown_id: args.newGodownId,
-        quantity: args.newQty,
-        variant_id: args.variantId,
-      }],
+      items: [{ product_id: args.productId, godown_id: godownId, quantity: delta, variant_id: args.variantId }],
       reference_type: 'stock_edit',
-      notes: 'Variant stock reassignment',
+      notes: 'Variant stock update',
     });
   }
+}
+
+/** Zero out all godown stock for a variant being deactivated/removed. */
+export async function clearVariantAllGodownStock(args: {
+  productId: string;
+  variantId: string;
+}): Promise<void> {
+  const { data: existing, error: fetchErr } = await supabase
+    .from('godown_stock')
+    .select('godown_id, quantity')
+    .eq('product_id', args.productId)
+    .eq('variant_id', args.variantId);
+  if (fetchErr) throw fetchErr;
+
+  for (const row of existing || []) {
+    if ((row.quantity || 0) === 0) continue;
+    await processStockMovement({
+      type: 'adjustment',
+      items: [{ product_id: args.productId, godown_id: row.godown_id, quantity: -(row.quantity || 0), variant_id: args.variantId }],
+      reference_type: 'stock_edit',
+      notes: 'Variant removed',
+    });
+  }
+}
+
+/** @deprecated Use setVariantAllGodownStock instead */
+export async function setVariantGodownStock(args: {
+  productId: string;
+  variantId: string;
+  newGodownId: string;
+  newQty: number;
+}): Promise<void> {
+  await setVariantAllGodownStock({
+    productId: args.productId,
+    variantId: args.variantId,
+    godownStocks: { [args.newGodownId]: args.newQty },
+  });
 }
