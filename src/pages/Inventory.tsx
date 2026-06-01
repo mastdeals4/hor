@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Plus, ArrowUpDown, Search, BarChart2, AlertTriangle, ImagePlus, Download, History, Pencil, Trash2, Eye, X, MoreVertical, Layers, ChevronDown, ChevronRight, Globe, Star, ArrowUp, ArrowDown, Upload } from 'lucide-react';
 import { supabase, uploadProductImage, uploadProductGalleryImage, getSessionWithRetry, runQueryWithGlobalRecovery } from '../lib/supabase';
-import { formatCurrency, generateId, exportToCSV, formatDate, useVisibilityReload, formatError, toTitleCase } from '../lib/utils';
+import { formatCurrency, generateId, exportToCSV, formatDate, useVisibilityReload, formatError, toTitleCase, getDefaultGodownId } from '../lib/utils';
 import { MAIN_CATEGORIES, getSubCategories, isKnownMainCategory } from '../lib/productCategories';
 import { useAuth } from '../contexts/AuthContext';
 import Modal from '../components/ui/Modal';
@@ -49,6 +49,7 @@ export default function Inventory() {
   const [variantsMap, setVariantsMap] = useState<Record<string, ProductVariant[]>>({});
   const [expandedVariantProduct, setExpandedVariantProduct] = useState<string | null>(null);
   const [editingVariants, setEditingVariants] = useState<(ProductVariant & { godown_id?: string })[]>([]);
+  const [originalVariantIds, setOriginalVariantIds] = useState<string[]>([]);
   const [editingPieces, setEditingPieces] = useState<Array<{ id: string; weight: string; godown_id: string; isNew: boolean; removed: boolean }>>([]);
 
   const [form, setForm] = useState({
@@ -277,7 +278,7 @@ export default function Inventory() {
     if (pType === 'gemstone') {
       const { data: uRows } = await supabase.from('product_units').select('id, weight, godown_id').eq('product_id', p.id).eq('status', 'in_stock').order('created_at');
       setEditingPieces(((uRows || []) as Array<{ id: string; weight: number; godown_id: string | null }>).map(u => ({
-        id: u.id, weight: String(u.weight), godown_id: u.godown_id || (godowns[0]?.id || ''), isNew: false, removed: false,
+        id: u.id, weight: String(u.weight), godown_id: u.godown_id || (getDefaultGodownId(godowns)), isNew: false, removed: false,
       })));
     } else {
       setEditingPieces([]);
@@ -291,9 +292,12 @@ export default function Inventory() {
         const prev = byVariant[s.variant_id];
         if (!prev || (s.quantity || 0) > prev.quantity) byVariant[s.variant_id] = { godown_id: s.godown_id, quantity: s.quantity || 0 };
       }
-      setEditingVariants(((vRows || []) as ProductVariant[]).map(v => ({ ...v, godown_id: byVariant[v.id]?.godown_id || (godowns[0]?.id || '') })));
+      const mappedVariants = ((vRows || []) as ProductVariant[]).map(v => ({ ...v, godown_id: byVariant[v.id]?.godown_id || getDefaultGodownId(godowns) }));
+      setEditingVariants(mappedVariants);
+      setOriginalVariantIds(mappedVariants.map(v => v.id));
     } else {
       setEditingVariants([]);
+      setOriginalVariantIds([]);
     }
     setForm({
       name: p.name, category: p.category || MAIN_CATEGORIES[0], unit: p.unit,
@@ -529,8 +533,14 @@ export default function Inventory() {
           }
         }
 
-        // Save variants (upsert by id)
+        // Save variants (upsert by id) and remove deleted ones
         if (form.product_type === 'variant') {
+          const currentIds = editingVariants.filter(v => v.id && !v.id.startsWith('new-')).map(v => v.id);
+          const removedIds = originalVariantIds.filter(id => !currentIds.includes(id));
+          for (const removedId of removedIds) {
+            await setVariantGodownStock({ productId: editing.id, variantId: removedId, newGodownId: getDefaultGodownId(godowns), newQty: 0 });
+            await supabase.from('product_variants').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', removedId);
+          }
           for (const v of editingVariants) {
             let variantId = v.id;
             if (v.id && !v.id.startsWith('new-')) {
@@ -601,24 +611,22 @@ export default function Inventory() {
 
           // Save new variants
           if (form.product_type === 'variant' && editingVariants.length > 0) {
-            const { data: insertedVariants } = await supabase.from('product_variants').insert(
-              editingVariants.map(v => ({
-                product_id: newProduct.id, name: v.name, sku: v.sku || generateId('VAR'),
-                purchase_price: v.purchase_price, selling_price: v.selling_price,
-                stock_quantity: v.stock_quantity,
-              }))
-            ).select('id, sku');
-            for (const v of editingVariants) {
-              if (!v.godown_id || !v.stock_quantity) continue;
-              const match = (insertedVariants || []).find(r => r.sku === (v.sku || ''));
-              if (match) {
-                await setVariantGodownStock({
-                  productId: newProduct.id,
-                  variantId: match.id,
-                  newGodownId: v.godown_id,
-                  newQty: v.stock_quantity,
-                });
-              }
+            const variantPayloads = editingVariants.map(v => ({
+              product_id: newProduct.id, name: v.name, sku: v.sku || generateId('VAR'),
+              purchase_price: v.purchase_price, selling_price: v.selling_price,
+              stock_quantity: v.stock_quantity,
+            }));
+            const { data: insertedVariants } = await supabase.from('product_variants').insert(variantPayloads).select('id');
+            for (let idx = 0; idx < editingVariants.length; idx++) {
+              const v = editingVariants[idx];
+              const inserted = (insertedVariants || [])[idx];
+              if (!inserted?.id || !v.godown_id || !v.stock_quantity) continue;
+              await setVariantGodownStock({
+                productId: newProduct.id,
+                variantId: inserted.id,
+                newGodownId: v.godown_id,
+                newQty: v.stock_quantity,
+              });
             }
           }
           if (form.product_type !== 'variant') {
@@ -715,7 +723,7 @@ export default function Inventory() {
 
   const openStockModal = (p: Product) => {
     setSelectedProduct(p);
-    setStockForm({ type: 'in', quantity: '', notes: '', movement_label: 'purchase', godown_id: godowns[0]?.id || '', piece_weights: '' });
+    setStockForm({ type: 'in', quantity: '', notes: '', movement_label: 'purchase', godown_id: getDefaultGodownId(godowns), piece_weights: '' });
     setSelectedPieceIds(new Set());
     setPieceEdits({});
     setPieceDeletes(new Set());
@@ -1320,7 +1328,7 @@ export default function Inventory() {
                     id: `new-${Date.now()}`, product_id: editing?.id || '',
                     name: '', sku: autoSku, stock_quantity: 0,
                     purchase_price: 0, selling_price: 0, is_active: true,
-                    godown_id: godowns[0]?.id || '',
+                    godown_id: getDefaultGodownId(godowns),
                   }];
                 })} className="btn-ghost text-xs py-1">
                   <Plus className="w-3 h-3" /> Add Variant
@@ -1393,7 +1401,7 @@ export default function Inventory() {
               <div className="flex items-center justify-between mb-1.5">
                 <label className="label mb-0">Pieces in Stock</label>
                 <button type="button" onClick={() => setEditingPieces(ps => [...ps, {
-                  id: `new-${Date.now()}`, weight: '', godown_id: godowns[0]?.id || '', isNew: true, removed: false,
+                  id: `new-${Date.now()}`, weight: '', godown_id: getDefaultGodownId(godowns), isNew: true, removed: false,
                 }])} className="btn-ghost text-xs py-1">
                   <Plus className="w-3 h-3" /> Add Piece
                 </button>
