@@ -5,3 +5,25 @@ node_modules/
 dist/
 .DS_Store
 .audit-live/
+.audit-openapi.json
+.env
+.env.*
+!.env.example
+
+# Local/editor and tooling caches
+.idea/
+.vscode/
+*.swp
+*.swo
+*.log
+.eslintcache
+.vite/
+coverage/
+tmp/
+temp/
+
+# Generated local exports/previews
+*.map
+*.tsbuildinfo
+*.tgz
+*.zip
