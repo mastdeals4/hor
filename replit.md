@@ -1,77 +1,65 @@
-# Workspace
+# Prachiful App - ERP/CRM System
 
 ## Overview
+A comprehensive Enterprise Resource Planning (ERP) and Customer Relationship Management (CRM) system focused on Astrology and Vastu products. Manages inventory, sales, finance, and customer interactions.
 
-pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
+## Tech Stack
+- **Frontend:** React 18 + TypeScript + Vite + Tailwind CSS
+- **Backend/Database:** Supabase (PostgreSQL, Auth, Storage, Edge Functions)
+- **Icons:** Lucide React
 
-## Stack
+## Project Structure
+- `src/components/` - Reusable UI components (modals, toasts, sidebar, header)
+- `src/contexts/` - React Contexts (AuthContext, DateRangeContext)
+- `src/lib/` - Utilities and Supabase client initialization
+- `src/pages/` - Page components organized by module (sales, finance, etc.)
+- `src/services/` - Business logic for Supabase API interactions
+- `src/types/` - TypeScript interfaces
+- `supabase/migrations/` - Database schema SQL scripts
+- `supabase/functions/` - Edge Functions (Deno/TypeScript)
+- `public/` - Static assets
 
-- **Monorepo tool**: pnpm workspaces
-- **Node.js version**: 24
-- **Package manager**: pnpm
-- **TypeScript version**: 5.9
-- **API framework**: Express 5
-- **Database**: PostgreSQL + Drizzle ORM (API server) + Supabase (frontend, also reachable from the API server via `@supabase/supabase-js` service-role client for server-side writes that bypass RLS)
-- **Payments**: Razorpay (orders + HMAC signature verification, server-side only)
-- **Validation**: Zod (`zod/v4`), `drizzle-zod`
-- **API codegen**: Orval (from OpenAPI spec)
-- **Build**: esbuild (CJS bundle)
+## Environment Variables Required
+- `VITE_SUPABASE_URL` - Supabase project URL
+- `VITE_SUPABASE_ANON_KEY` - Supabase anonymous key
 
-## Key Commands
+## Development
+- Runs on port 5000 (`npm run dev`)
+- Configured to allow all hosts for Replit proxy compatibility
 
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- `pnpm --filter @workspace/api-server run dev` — run API server locally
+## Key Modules
+- **Inter-Godown Stock Transfer** (`src/pages/inventory/GodownTransfer.tsx`) — Transfer stock between godowns with full audit trail, stock movement logging, and document numbers (TRF-YYMM-####). Requires `godown_transfers` + `godown_transfer_items` tables (migration: `supabase/migrations/20260417000002_create_godown_transfers.sql`).
+- **Enhanced Reports** (`src/pages/Reports.tsx`) — Six tabs: Sales Analysis, Profit & Loss, Stock Valuation, Buy vs Sell, Customer Aging, Outstanding Payables. All tabs have CSV export.
+- **Invoice Edit Stock Rebalancing** — `handleEditSave` in `Invoices.tsx` now computes old-vs-new item quantity diffs and rebalances `godown_stock` + `products.stock_quantity` when an invoice is edited.
 
-See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details.
+## Stock Architecture (Hybrid: Materialized Balance + Audit Ledger)
+- **`godown_stock`** — current per-godown balance (materialized for O(1) reads).
+- **`stock_movements`** — immutable audit ledger: every in/out logged with `reference_type` + `reference_id` (functions as the "stock_ledger" pattern).
+- **`products.stock_quantity`** — cached total = SUM of `godown_stock` rows for the product.
+- **Atomic posting via Postgres RPC `post_stock_movement`** (migration `20260417000004_post_stock_movement_rpc.sql`, TS wrapper `src/services/stockLedger.ts`): single transaction that (a) `FOR UPDATE` locks the godown_stock row to prevent races, (b) upserts the new clamped quantity, (c) inserts the stock_movements ledger row, (d) recomputes `products.stock_quantity` as SUM of all godown_stock rows. All-or-nothing — any failure rolls back all three writes.
+- **Edit flow:** read old items → compute per-product/godown qty diff vs new items → apply delta to `godown_stock` → recompute totals (implemented in `Invoices.handleEditSave`).
+- **Modules going through this pattern:** Purchase, Invoices (create + edit), Sales Returns, SO→Invoice conversion, Godown Transfer.
+- **Integrity constraint:** `stock_movements` has a partial unique index on `(reference_type, reference_id, product_id, movement_type)` to prevent duplicate postings on retries (migration `20260417000003_stock_integrity_constraints.sql`).
+- **`sales_order_items.godown_id`** column carries the per-line godown selection from SO into Invoice conversion (same migration).
 
-## Artifacts
+## Website Backend (Supabase shared with House of Remedies website)
+This ERP's Supabase is also the backend for the customer-facing website. The following objects were added in migrations `20260502000001..05`:
+- **`settings`** — generic key/value table. Seeded rows: `shopping_mode`, `website_open`.
+- **`product_web_meta`** — per-product website metadata: `slug` (unique), `tagline`, `vastu_direction[]`, `vastu_benefit[]`, `placement_note`, `where_to_use`, `expected_results`, `is_published`.
+- **`product_images`** — multi-image gallery per product: `url`, `alt_text`, `sort_order`, `is_primary` (DB-enforced one-primary-per-product partial unique index).
+- **`inquiry_leads`** — public lead form submissions: `name`, `phone`, `email`, `product_id`, `product_name`, `message`, `status` ('new'|'read'|'replied'|'closed'), `source`.
+- **New product columns**: `short_description`, `specs` (jsonb), `tags` (text[]), `show_on_website` (boolean default true).
+- **Customer email**: unique partial index on `lower(email)` + `AFTER INSERT` trigger on `auth.users` that auto-creates a B2C `customers` row (lowercased email) on website signup. Both this trigger and the existing `handle_new_user` trigger now key on `raw_user_meta_data->>'signup_source'='website'` to distinguish website customers from ERP staff.
+- **`is_erp_staff()`** helper function — `true` iff `auth.uid()` has a `user_profiles` row. ERP staff have one; website customers (signed up with `signup_source=website`) do not. Used by the rewritten ERP-side policies to keep website customers locked OUT of staff-only data.
+- **ERP-side RLS hardened** (migration 0005): every legacy `"Authenticated users can ..."` policy on customer-sensitive tables (customers, sales_orders, invoices, delivery_challans, customer_rate_cards, payments, ledger/journal_entries, crm_*, etc.) and on catalog write paths was replaced with `"ERP staff can ..."` requiring `is_erp_staff()`. ERP UI behavior is identical (staff still see/edit everything); website customers can only access their self-scoped data via the new policies in migration 0004.
+- **Website-facing RLS** (additive — does NOT replace existing ERP staff policies):
+  - `customers` — self read/update/insert (B2C only via website to prevent self-promotion to B2B)
+  - `sales_orders`, `invoices`, `delivery_challans`, `customer_rate_cards` — self read by `auth.jwt() ->> 'email'`
+  - `products`, `product_web_meta`, `product_variants`, `product_images`, `settings` — public read for `anon, authenticated` (products require `is_active AND show_on_website`; web_meta requires `is_published`)
+  - `inquiry_leads` — public insert, self read
+  - Phase 4: `sales_orders` + `sales_order_items` self insert (status restricted to 'pending'/'draft')
 
-### heer-website (/)
-- **Framework**: React + Vite + Tailwind CSS v4
-- **Database**: Supabase (direct client, no API server)
-- **Auth**: Supabase Auth via `AuthContext`
-- **Routing**: `react-router-dom` v7
-- **State**: React Context (`ShoppingModeContext`, `AuthContext`, `CartContext`)
-- **Cart**: localStorage-persisted (`heer.cart.v1`); cart drawer + Razorpay checkout
-- **Payments**: Razorpay (server-side order creation + signature verification on the API server)
-- **UI**: Custom components built on Radix UI primitives (shadcn-style)
+See `WEBSITE_UPDATES_NEEDED.md` for the corresponding changes the website team must make on the frontend (multi-image gallery, show_on_website filter, website_open switch, etc.).
 
-#### Pages
-- `/` — Home: hero, trust bar, 6-category grid, featured products, how-it-works, vastu directions, Prachi bio
-- `/products` — Filterable product listing (category, direction, benefit filters + search, URL param sync)
-- `/products/:slug` — Product detail: 2-col layout, tabs (where-to-use/results/placement), price block, inquiry modal
-- `/vastu-guide` — 8 expandable direction accordion cards + FAQ accordion
-- `/login` — Two-tab login/register with Supabase Auth (no GST capture; signup upserts a `customers` row)
-- `/account` — Protected route: profile (backed by `customers` row matched by email), inquiry history, orders / invoices / delivery challans; shows "Admin Settings" link when the matching `user_profiles.role` is `admin` or `staff`
-- `/admin/settings` — Admin-only page to toggle `settings.shopping_mode` (ON/OFF) via Supabase RLS-protected upsert
-
-#### Cart & Checkout (Razorpay)
-- `CartContext` (`src/context/CartContext.tsx`) — items + open/close drawer state, persisted to localStorage `heer.cart.v1`
-- `CartDrawer` (`src/components/shared/CartDrawer.tsx`) — slide-in cart with steps: cart → details → processing → success/error
-- `Add to Cart` / `Buy Now` buttons appear on the product detail page only when Shopping Mode is ON, the product has a price, and the visitor is not a B2B account
-- `Navbar` shows a cart icon + count badge whenever Shopping Mode is ON
-- `Proceed to Checkout` requires login → redirects to `/login` if unauthenticated
-- Razorpay checkout.js is loaded lazily from CDN (`src/lib/razorpay.ts`); the public key is returned from the server's order endpoint (no `VITE_RAZORPAY_*` env var needed)
-
-#### Shared Components
-- `Layout` — wraps all pages (Navbar + Footer + WhatsApp sticky button)
-- `Navbar` — sticky top nav with logo, links, auth state, mobile menu
-- `Footer` — branded footer with quick links and contact
-- `WhatsAppButton` — sticky bottom-right green button linking to wa.me/918275267680
-- `InquiryModal` — saves to `inquiry_leads` + redirects to WhatsApp with pre-filled message
-- `ProductCard` — Shopping Mode-aware product card with price display and CTA logic
-
-#### Key Business Logic
-- **Shopping Mode**: fetched from `settings.shopping_mode` in Supabase; cached 60s. Currently seeded to `'on'`. Toggled either via `/admin/settings` (admin/staff only) or directly in the Supabase dashboard.
-- **Price display**: OFF = no prices everywhere (list + detail show "Price on Request"); ON + B2C = `selling_price`; ON + B2B = `customer_rate_cards.rate` (per customer + product) or "Contact for Price"
-- **B2B detection**: `profile.category === "B2B"` (profile = a `customers` row, fetched in `AuthContext` by matching `auth.user.email`)
-- **Customer profile source of truth**: `customers` table (matched by email). `user_profiles` is for ERP staff/admin only — the website does NOT use it for the storefront, but `/admin/settings` does a one-off `user_profiles` lookup by email to gate the admin UI.
-- **Admin RLS**: `settings_admin_update` / `settings_admin_insert` policies allow `user_profiles.role IN ('admin','staff')` to upsert the `settings` row from the website using the user's JWT (no service-role key on the client).
-- **B2B test seed (idempotent in `supabase-migrations.sql`)**: `customers` row `b2btest@heer.test` with `category='B2B'`, plus a `customer_rate_cards` row of ₹21,700 against the canonical W ling Bhairavi Big 2Feet product (or the first active priced product as fallback). B2C list ₹31,000.
-- **GST**: not collected or displayed anywhere on the website (the `customers.gstin` column stays for ERP invoicing only).
-
-#### Supabase Tables Used
-`products`, `product_web_meta`, `product_variants`, `product_images`, `customers`, `customer_rate_cards`, `settings`, `inquiry_leads`, `sales_orders`, `sales_order_items`, `invoices`, `invoice_items`, `delivery_challans`, `delivery_challan_items`
+## Deployment
+- Static site deployment via `npm run build` → `dist/` directory

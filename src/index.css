@@ -1,0 +1,73 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background-color: #fafaf8;
+    color: #2a2620;
+  }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: #f4f3f0; }
+  ::-webkit-scrollbar-thumb { background: #d5d2cb; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #b5b0a5; }
+  input[type=number]::-webkit-inner-spin-button,
+  input[type=number]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+@layer components {
+  /* Compact buttons */
+  .btn-primary {
+    @apply bg-primary-600 hover:bg-primary-700 text-white px-3 py-1.5 rounded-lg font-medium text-xs transition-all duration-150 flex items-center gap-1.5 cursor-pointer;
+  }
+  .btn-secondary {
+    @apply bg-white hover:bg-neutral-50 text-neutral-700 border border-neutral-200 px-3 py-1.5 rounded-lg font-medium text-xs transition-all duration-150 flex items-center gap-1.5 cursor-pointer;
+  }
+  .btn-ghost {
+    @apply hover:bg-neutral-100 text-neutral-600 px-2.5 py-1.5 rounded-lg font-medium text-xs transition-all duration-150 flex items-center gap-1.5 cursor-pointer;
+  }
+  /* Compact card */
+  .card {
+    @apply bg-white rounded-xl shadow-card border border-neutral-100 p-4;
+  }
+  /* Compact input */
+  .input {
+    @apply w-full border border-neutral-200 rounded-lg px-3 py-1.5 text-xs text-neutral-800 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all duration-150 bg-white;
+  }
+  /* Tight label */
+  .label {
+    @apply block text-[11px] font-medium text-neutral-500 mb-0.5;
+  }
+  /* Compact badge */
+  .badge {
+    @apply inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold;
+  }
+  /* Compact table */
+  .table-header {
+    @apply text-[10px] font-semibold text-neutral-400 uppercase tracking-wider px-3 py-2;
+  }
+  .table-cell {
+    @apply px-3 py-2 text-xs text-neutral-700;
+  }
+  /* Page header */
+  .page-header {
+    @apply bg-white border-b border-neutral-100 px-5 py-3 flex items-center justify-between shrink-0;
+  }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  body { background: white; }
+}

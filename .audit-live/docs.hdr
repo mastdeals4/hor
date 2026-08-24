@@ -1,0 +1,21 @@
+HTTP/2 200 
+date: Sun, 23 Aug 2026 15:17:49 GMT
+content-type: application/json; charset=utf-8
+content-length: 2
+content-range: */0
+cf-ray: a2fb16196db0ffb3-SIN
+cf-cache-status: DYNAMIC
+content-location: /sales_orders?limit=3000&select=id%2Cso_number%2Cstatus
+server: cloudflare
+strict-transport-security: max-age=31536000; includeSubDomains; preload
+x-content-type-options: nosniff
+content-profile: public
+preference-applied: count=exact
+sb-gateway-version: 1
+sb-project-ref: gtyxjbpbsvzdqfiamnvh
+sb-request-id: 01a02f33-0be3-702d-98c9-f978775cb6b2
+x-envoy-attempt-count: 1
+x-envoy-upstream-service-time: 100
+set-cookie: __cf_bm=fa8LH6xXHzCHrjXhkWdt1Jo1Y_tZ2Rm0.E0GSjgEM34-1787498269.6621835-1.0.1.1-uEQ7lBkyb05aclSNQ07glKGoKQrduUbEHlVNyXoGn0hOzlBdWrDLh.9YyuV.9gZVXAkzW_Vksaj8gw.KGDHME5AqihCVzOhQZOka6hQPYvQAXj_RJ5jLDITQnq455w8Q; HttpOnly; SameSite=None; Secure; Path=/; Domain=supabase.co; Expires=Sun, 23 Aug 2026 15:47:49 GMT
+alt-svc: h3=":443"; ma=86400
+
