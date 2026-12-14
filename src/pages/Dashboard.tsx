@@ -38,7 +38,7 @@ const APPT_COLORS: Record<string, any> = {
 export default function Dashboard({ onNavigate }: DashboardProps) {
   const toast = useToast();
   const { dateRange } = useDateRange();
-  const { isAdmin, canAccessFinance, canAccessSales, canAccessInventory } = useAuth();
+  const { isAdmin, isOfficeStaff, canAccessFinance, canAccessSales, canAccessInventory, canAccessReports } = useAuth();
 
   const [followupsToday, setFollowupsToday] = useState<Customer[]>([]);
   const [todayAppts, setTodayAppts] = useState<Appointment[]>([]);
@@ -55,6 +55,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const [totalChallans, setTotalChallans] = useState(0);
   const [totalInvoices, setTotalInvoices] = useState(0);
   const [upcomingDeliveries, setUpcomingDeliveries] = useState<{ id: string; entry_number: string; supplier_name: string; expected_delivery_date: string; delivery_status: string }[]>([]);
+  const [openInquiriesCount, setOpenInquiriesCount] = useState(0);
 
   useEffect(() => { loadDashboardData(); }, [dateRange]);
 
@@ -67,31 +68,33 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     const { from: fromDate, to: toDate } = dateRange;
 
     const futureDate = toLocalDateStr(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000));
+    const emptyOk = Promise.resolve({ data: [], count: 0, error: null } as any);
     const [
       followupRes, todayApptRes, dispatchRes, invoicesRes, recentRes,
-      lowStockProductsRes, godownStockRes, ordersRes, paymentsRes, challansRes, deliveriesRes,
+      lowStockProductsRes, godownStockRes, ordersRes, paymentsRes, challansRes, deliveriesRes, inquiriesRes,
     ] = await Promise.all([
       supabase.from('customers').select('id, name, phone, next_followup_date, city').eq('next_followup_date', today).eq('is_active', true),
       supabase.from('appointments').select('*').gte('start_time', today).lte('start_time', today + 'T23:59:59').order('start_time'),
-      supabase.from('delivery_challans').select('id', { count: 'exact', head: true }).neq('status', 'cancelled').neq('status', 'delivered'),
-      supabase.from('invoices').select('id, total_amount, outstanding_amount, status, invoice_number, customer_name, invoice_date').gte('invoice_date', fromDate).lte('invoice_date', toDate).neq('status', 'cancelled'),
-      supabase.from('invoices').select('id, invoice_number, customer_name, total_amount, status, invoice_date').order('created_at', { ascending: false }).limit(5),
-      supabase.from('products').select('id, name, low_stock_alert').eq('is_active', true),
-      supabase.from('godown_stock').select('product_id, quantity'),
-      supabase.from('sales_orders').select('id', { count: 'exact', head: true }).in('status', ['confirmed', 'draft']),
-      supabase.from('payments').select('amount').gte('payment_date', fromDate).lte('payment_date', toDate).eq('payment_type', 'receipt'),
-      supabase.from('delivery_challans').select('id', { count: 'exact', head: true }).neq('status', 'cancelled'),
-      supabase.from('purchase_entries')
+      canAccessSales ? supabase.from('delivery_challans').select('id', { count: 'exact', head: true }).neq('status', 'cancelled').neq('status', 'delivered') : emptyOk,
+      canAccessSales ? supabase.from('invoices').select('id, total_amount, outstanding_amount, status, invoice_number, customer_name, invoice_date').gte('invoice_date', fromDate).lte('invoice_date', toDate).neq('status', 'cancelled') : emptyOk,
+      canAccessSales ? supabase.from('invoices').select('id, invoice_number, customer_name, total_amount, status, invoice_date').order('created_at', { ascending: false }).limit(5) : emptyOk,
+      canAccessInventory ? supabase.from('products').select('id, name, low_stock_alert').eq('is_active', true) : emptyOk,
+      canAccessInventory ? supabase.from('godown_stock').select('product_id, quantity') : emptyOk,
+      canAccessSales ? supabase.from('sales_orders').select('id', { count: 'exact', head: true }).in('status', ['confirmed', 'draft']) : emptyOk,
+      canAccessFinance ? supabase.from('payments').select('amount').gte('payment_date', fromDate).lte('payment_date', toDate).eq('payment_type', 'receipt') : emptyOk,
+      canAccessSales ? supabase.from('delivery_challans').select('id', { count: 'exact', head: true }).neq('status', 'cancelled') : emptyOk,
+      isAdmin ? supabase.from('purchase_entries')
         .select('id, entry_number, supplier_name, expected_delivery_date, delivery_status')
         .neq('delivery_status', 'Delivered')
         .not('expected_delivery_date', 'is', null)
         .lte('expected_delivery_date', futureDate)
         .order('expected_delivery_date', { ascending: true })
-        .limit(6),
+        .limit(6) : emptyOk,
+      isOfficeStaff ? supabase.from('inquiry_leads').select('id', { count: 'exact', head: true }).in('status', ['new', 'read']) : emptyOk,
     ]);
 
     // Log any query errors to help diagnose load failures
-    const queryErrors = { followupRes, todayApptRes, dispatchRes, invoicesRes, recentRes, lowStockProductsRes, godownStockRes, ordersRes, paymentsRes, challansRes, deliveriesRes };
+    const queryErrors = { followupRes, todayApptRes, dispatchRes, invoicesRes, recentRes, lowStockProductsRes, godownStockRes, ordersRes, paymentsRes, challansRes, deliveriesRes, inquiriesRes };
     const failedQueries: string[] = [];
     Object.entries(queryErrors).forEach(([key, res]) => {
       if ((res as any).error) {
@@ -131,10 +134,12 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     setTotalChallans(challansRes.count || 0);
     setTotalInvoices(allInvoices.length);
     setUpcomingDeliveries(deliveriesRes.data || []);
+    setOpenInquiriesCount(inquiriesRes.count || 0);
 
     setLoading(false);
     } catch (err) {
       console.error('[Dashboard] loadDashboardData crashed:', err);
+      toast.error('Dashboard could not be loaded. Please retry.');
       setLoading(false);
     }
   };
@@ -172,7 +177,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       priority: 'medium' as const,
       label: `${pendingDispatches} pending dispatch${pendingDispatches > 1 ? 'es' : ''}`,
       detail: 'Orders awaiting shipment',
-      action: () => onNavigate('courier'),
+      action: () => onNavigate('challans'),
     }] : []),
     ...(pendingOrders > 0 ? [{
       type: 'dispatch' as const,
@@ -233,6 +238,42 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           </div>
         </div>
 
+        {isOfficeStaff ? (
+          <div className="grid grid-cols-3 gap-4">
+            <button onClick={() => onNavigate('calendar')} className="card text-left hover:shadow-md transition-all group">
+              <div className="flex items-start justify-between mb-3">
+                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">Today's Schedule</p>
+                <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center">
+                  <CalendarDays className="w-3.5 h-3.5 text-blue-600" />
+                </div>
+              </div>
+              <p className="text-2xl font-bold text-neutral-900">{todayAppts.length}</p>
+              <p className="text-xs mt-1 text-neutral-400">Appointments today</p>
+            </button>
+
+            <button onClick={() => onNavigate('crm')} className="card text-left hover:shadow-md transition-all group">
+              <div className="flex items-start justify-between mb-3">
+                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">Follow-ups Today</p>
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${followupsToday.length > 0 ? 'bg-warning-50' : 'bg-success-50'}`}>
+                  <Bell className={`w-3.5 h-3.5 ${followupsToday.length > 0 ? 'text-warning-600' : 'text-success-600'}`} />
+                </div>
+              </div>
+              <p className={`text-2xl font-bold ${followupsToday.length > 0 ? 'text-warning-700' : 'text-success-700'}`}>{followupsToday.length}</p>
+              <p className="text-xs mt-1 text-neutral-400">B2C clients due today</p>
+            </button>
+
+            <button onClick={() => onNavigate('inquiry-leads')} className="card text-left hover:shadow-md transition-all group">
+              <div className="flex items-start justify-between mb-3">
+                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">Open Inquiries</p>
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${openInquiriesCount > 0 ? 'bg-primary-50' : 'bg-success-50'}`}>
+                  <Users className={`w-3.5 h-3.5 ${openInquiriesCount > 0 ? 'text-primary-600' : 'text-success-600'}`} />
+                </div>
+              </div>
+              <p className="text-2xl font-bold text-neutral-900">{openInquiriesCount}</p>
+              <p className="text-xs mt-1 text-neutral-400">New &amp; active leads</p>
+            </button>
+          </div>
+        ) : (
         <div className="grid grid-cols-4 gap-4">
           <button onClick={() => onNavigate('sales-orders')} className="card text-left hover:shadow-md transition-all group">
             <div className="flex items-start justify-between mb-3">
@@ -278,6 +319,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             <p className="text-xs mt-1 text-neutral-400">Products need restocking</p>
           </button>
         </div>
+        )}
 
         {canAccessSales && (
           <SalesFlowBanner
@@ -389,42 +431,44 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               )}
             </div>
 
-            <div className="card">
-              <div className="flex items-center justify-between mb-4">
-                <p className="text-sm font-semibold text-neutral-800">Recent Invoices</p>
-                <button onClick={() => onNavigate('invoices')} className="text-xs text-primary-600 hover:underline flex items-center gap-1">
-                  View All <ArrowRight className="w-3 h-3" />
-                </button>
-              </div>
-              {recentInvoices.length === 0 ? (
-                <p className="text-xs text-neutral-400 text-center py-6">No invoices yet</p>
-              ) : (
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-neutral-100">
-                      <th className="table-header text-left">Invoice #</th>
-                      <th className="table-header text-left">Customer</th>
-                      <th className="table-header text-left">Date</th>
-                      <th className="table-header text-right">Amount</th>
-                      <th className="table-header text-left">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recentInvoices.map(inv => (
-                      <tr key={inv.id} className="border-b border-neutral-50 hover:bg-neutral-50 transition-colors">
-                        <td className="table-cell font-medium text-primary-700">{inv.invoice_number}</td>
-                        <td className="table-cell">{inv.customer_name}</td>
-                        <td className="table-cell text-neutral-500">{formatDate(inv.invoice_date)}</td>
-                        <td className="table-cell text-right font-semibold">{formatCurrency(inv.total_amount)}</td>
-                        <td className="table-cell">
-                          <span className={`badge capitalize ${getStatusColor(inv.status)}`}>{inv.status}</span>
-                        </td>
+            {canAccessSales && (
+              <div className="card">
+                <div className="flex items-center justify-between mb-4">
+                  <p className="text-sm font-semibold text-neutral-800">Recent Invoices</p>
+                  <button onClick={() => onNavigate('invoices')} className="text-xs text-primary-600 hover:underline flex items-center gap-1">
+                    View All <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+                {recentInvoices.length === 0 ? (
+                  <p className="text-xs text-neutral-400 text-center py-6">No invoices yet</p>
+                ) : (
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-neutral-100">
+                        <th className="table-header text-left">Invoice #</th>
+                        <th className="table-header text-left">Customer</th>
+                        <th className="table-header text-left">Date</th>
+                        <th className="table-header text-right">Amount</th>
+                        <th className="table-header text-left">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                    </thead>
+                    <tbody>
+                      {recentInvoices.map(inv => (
+                        <tr key={inv.id} className="border-b border-neutral-50 hover:bg-neutral-50 transition-colors">
+                          <td className="table-cell font-medium text-primary-700">{inv.invoice_number}</td>
+                          <td className="table-cell">{inv.customer_name}</td>
+                          <td className="table-cell text-neutral-500">{formatDate(inv.invoice_date)}</td>
+                          <td className="table-cell text-right font-semibold">{formatCurrency(inv.total_amount)}</td>
+                          <td className="table-cell">
+                            <span className={`badge capitalize ${getStatusColor(inv.status)}`}>{inv.status}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-4">
@@ -509,7 +553,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               </div>
             )}
 
-            {lowStockItems.length > 0 && (
+            {lowStockItems.length > 0 && canAccessInventory && (
               <div className="card">
                 <div className="flex items-center justify-between mb-3">
                   <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">Low Stock</p>
@@ -537,8 +581,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   { label: 'Sales Order', page: 'sales-orders' as ActivePage, icon: ShoppingCart, color: 'text-blue-600 bg-blue-50', show: canAccessSales },
                   { label: 'Delivery Challan', page: 'challans' as ActivePage, icon: Send, color: 'text-orange-600 bg-orange-50', show: canAccessSales },
                   { label: 'Add Client', page: 'crm' as ActivePage, icon: Users, color: 'text-green-600 bg-green-50', show: true },
+                  { label: 'Schedule', page: 'calendar' as ActivePage, icon: CalendarDays, color: 'text-blue-600 bg-blue-50', show: isOfficeStaff },
+                  { label: 'Inquiries', page: 'inquiry-leads' as ActivePage, icon: Bell, color: 'text-primary-600 bg-primary-50', show: isOfficeStaff },
                   { label: 'Stock', page: 'godown-stock' as ActivePage, icon: Package, color: 'text-teal-600 bg-teal-50', show: canAccessInventory },
-                  { label: 'Reports', page: 'reports' as ActivePage, icon: BarChart2, color: 'text-neutral-600 bg-neutral-100', show: true },
+                  { label: 'Reports', page: 'reports' as ActivePage, icon: BarChart2, color: 'text-neutral-600 bg-neutral-100', show: canAccessReports },
                 ].filter(a => a.show).map(action => (
                   <button key={action.label} onClick={() => onNavigate(action.page)}
                     className="flex items-center gap-2 p-2.5 rounded-xl border border-neutral-100 hover:bg-neutral-50 hover:border-neutral-200 transition-all text-left group">

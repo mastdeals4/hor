@@ -64,7 +64,7 @@ const PAGE_TITLES: Partial<Record<ActivePage, string>> = {
 };
 
 function AppShell() {
-  const { user, isAuthLoading, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses } = useAuth();
+  const { user, isAuthLoading, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, canAccessReports } = useAuth();
   const [activePage, setActivePage] = useState<ActivePage>('dashboard');
   const [pageState, setPageState] = useState<PageState>({});
 
@@ -99,8 +99,8 @@ function AppShell() {
       case 'ledger': return canAccessFinance ? <Ledger /> : <Dashboard onNavigate={navigate} />;
       case 'expenses': return canAccessExpenses ? <Expenses /> : <Dashboard onNavigate={navigate} />;
       case 'journal': return canAccessFinance ? <Journal /> : <Dashboard onNavigate={navigate} />;
-      case 'courier': return <Courier prefillFromDC={pageState.prefillDCForShipment} />;
-      case 'reports': return <Reports />;
+      case 'courier': return canAccessSales ? <Courier prefillFromDC={pageState.prefillDCForShipment} /> : <Dashboard onNavigate={navigate} />;
+      case 'reports': return canAccessReports ? <Reports /> : <Dashboard onNavigate={navigate} />;
       case 'automation': return isAdmin ? <Automation /> : <Dashboard onNavigate={navigate} />;
       case 'settings': return isAdmin ? <Settings /> : <Dashboard onNavigate={navigate} />;
       case 'inquiry-leads': return <InquiryLeads />;

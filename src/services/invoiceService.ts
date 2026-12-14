@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { nextDocNumber } from '../lib/utils';
 import type { Invoice } from '../types';
 import { fireAutomation } from './automationService';
 
@@ -39,8 +40,7 @@ export async function recordPayment(
 
   // Generate a unique payment number. The atomic RPC treats this number as
   // the retry/idempotency key.
-  const seq = Math.floor(Math.random() * 900000) + 100000;
-  const paymentNumber = `PAY-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}-${seq}`;
+  const paymentNumber = await nextDocNumber('PAY', supabase);
 
   const { data: paymentId, error } = await supabase.rpc('record_invoice_payment_atomic', {
     p_payment_number: paymentNumber,

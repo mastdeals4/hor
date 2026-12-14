@@ -6,16 +6,18 @@ import type { UserRole } from '../../contexts/AuthContext';
 import type { UserProfile } from '../../types';
 
 const ROLES: { value: UserRole; label: string; desc: string; color: string }[] = [
-  { value: 'admin',      label: 'Admin',      desc: 'Full access — all settings, purchases, finance', color: 'bg-error-50 text-error-700 border-error-200' },
-  { value: 'accountant', label: 'Accountant', desc: 'Finance, ledger, expenses, sales view',           color: 'bg-blue-50 text-blue-700 border-blue-200' },
-  { value: 'staff',      label: 'Staff',      desc: 'Sales, expenses, inventory — no finance/purchase prices', color: 'bg-green-50 text-green-700 border-green-200' },
+  { value: 'admin',        label: 'Admin',        desc: 'Full access — all settings, purchases, finance', color: 'bg-error-50 text-error-700 border-error-200' },
+  { value: 'accountant',   label: 'Accountant',   desc: 'Finance, ledger, expenses, sales view',           color: 'bg-blue-50 text-blue-700 border-blue-200' },
+  { value: 'staff',        label: 'Staff',        desc: 'Sales, expenses, inventory — no finance/purchase prices', color: 'bg-green-50 text-green-700 border-green-200' },
+  { value: 'office_staff', label: 'Office Staff', desc: 'B2C clients, documents, calendar & inquiries only', color: 'bg-amber-50 text-amber-700 border-amber-200' },
 ];
 
 const ROLE_COLOR: Record<UserRole, string> = {
-  admin:      'bg-error-50 text-error-700',
-  accountant: 'bg-blue-50 text-blue-700',
-  staff:      'bg-green-50 text-green-700',
-  user:       'bg-neutral-100 text-neutral-600',
+  admin:        'bg-error-50 text-error-700',
+  accountant:   'bg-blue-50 text-blue-700',
+  staff:        'bg-green-50 text-green-700',
+  office_staff: 'bg-amber-50 text-amber-700',
+  user:         'bg-neutral-100 text-neutral-600',
 };
 
 export default function UsersTab() {
@@ -47,7 +49,13 @@ export default function UsersTab() {
 
   const saveRole = async (userId: string) => {
     setSavingId(userId);
-    await supabase.from('user_profiles').update({ role: editRole }).eq('id', userId);
+    const { error } = await supabase.from('user_profiles').update({ role: editRole }).eq('id', userId);
+    if (error) {
+      console.error('[Users] role save failed', error);
+      setSavingId(null);
+      window.alert(`Could not save role: ${error.message}`);
+      return;
+    }
     await loadUsers();
     setSavingId(null);
     setSavedId(userId);
@@ -256,7 +264,7 @@ export default function UsersTab() {
 
             {/* Role description shown when editing */}
             {editId === u.id && (
-              <div className="mt-2 grid grid-cols-3 gap-1.5">
+              <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {ROLES.map(r => (
                   <button key={r.value} onClick={() => setEditRole(r.value)}
                     className={`text-left px-2 py-1.5 rounded-lg border text-xs transition-colors ${editRole === r.value ? r.color + ' border-current' : 'border-neutral-100 hover:border-neutral-200 bg-neutral-50'}`}>

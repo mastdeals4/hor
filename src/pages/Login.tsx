@@ -15,11 +15,12 @@ export default function Login() {
     setError('');
     if (!form.username.trim()) { setError('Username is required'); return; }
     setLoading(true);
-    const username = form.username.trim().toLowerCase();
+    const identifier = form.username.trim().toLowerCase();
+    const lookupColumn = identifier.includes('@') ? 'email' : 'username';
     const { data: profile } = await supabase
       .from('user_profiles')
       .select('email')
-      .eq('username', username)
+      .eq(lookupColumn, identifier)
       .maybeSingle();
     if (!profile?.email) {
       setError('Invalid username or password');

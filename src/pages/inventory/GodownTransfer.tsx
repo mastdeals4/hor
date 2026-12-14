@@ -587,9 +587,9 @@ create policy "Allow all for authenticated" on godown_transfer_items for all to 
       <ConfirmDialog
         isOpen={!!confirmCancel}
         title="Cancel Transfer"
-        message="This action cannot be undone."
+        message="Transfer cancellation is not supported because it would require a stock reversal. The transfer remains completed and no changes were made."
         onClose={() => setConfirmCancel(null)}
-        onConfirm={() => setConfirmCancel(null)}
+        onConfirm={() => { toast.error('Transfer cancellation is not available; no changes were made.'); setConfirmCancel(null); }}
         onCancel={() => setConfirmCancel(null)}
       />
     </div>

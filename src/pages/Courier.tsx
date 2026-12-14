@@ -229,6 +229,17 @@ export default function Courier({ prefillFromDC }: CourierProps) {
   };
 
   const handleSave = () => runSave(async () => {
+    if (form.sales_order_id && !editing) {
+      const { data: dc, error: dcError } = await supabase
+        .from('delivery_challans')
+        .select('id, status')
+        .eq('sales_order_id', form.sales_order_id)
+        .neq('status', 'cancelled')
+        .limit(1)
+        .maybeSingle();
+      if (dcError) throw dcError;
+      if (!dc) throw new Error('Create a Delivery Challan before dispatching this Sales Order.');
+    }
     const payload = {
       courier_date: form.courier_date,
       customer_id: form.customer_id || null,
@@ -250,7 +261,8 @@ export default function Courier({ prefillFromDC }: CourierProps) {
       const { data: newEntry, error } = await supabase.from('courier_entries').insert({ ...payload, dispatch_number }).select().single();
       if (error) throw error;
       if (form.sales_order_id) {
-        await supabase.from('sales_orders').update({ status: 'dispatched' }).eq('id', form.sales_order_id);
+        const { error: soError } = await supabase.from('sales_orders').update({ status: 'dispatched' }).eq('id', form.sales_order_id);
+        if (soError) throw soError;
       }
       if (newEntry) {
         setPrintEntry({ ...newEntry, ...form } as CourierEntry & typeof emptyForm);

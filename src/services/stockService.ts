@@ -124,7 +124,7 @@ export async function addGemPieces(args: {
 }): Promise<void> {
   if (args.pieces.length === 0) return;
 
-  const { error } = await supabase.from('product_units').insert(
+  const { data: insertedPieces, error } = await supabase.from('product_units').insert(
     args.pieces.map(p => ({
       product_id: args.productId,
       weight: p.weight,
@@ -132,23 +132,51 @@ export async function addGemPieces(args: {
       status: 'in_stock' as const,
       godown_id: p.godownId,
     }))
-  );
+  ).select('id');
   if (error) throw error;
+  const insertedIds = (insertedPieces || []).map((p: { id: string }) => p.id);
 
   // Increment godown_stock per godown, grouped by godownId
   const byGodown: Record<string, number> = {};
   for (const p of args.pieces) {
     if (p.godownId) byGodown[p.godownId] = (byGodown[p.godownId] || 0) + 1;
   }
-  for (const [godownId, count] of Object.entries(byGodown)) {
-    await processStockMovement({
-      type: args.movementType ?? 'purchase',
-      items: [{ product_id: args.productId, godown_id: godownId, quantity: count }],
-      reference_type: args.referenceType,
-      reference_id: args.referenceId,
-      reference_number: args.referenceNumber,
-      notes: args.notes,
-    });
+  const posted: Array<{ godownId: string; count: number }> = [];
+  try {
+    for (const [godownId, count] of Object.entries(byGodown)) {
+      await processStockMovement({
+        type: args.movementType ?? 'purchase',
+        items: [{ product_id: args.productId, godown_id: godownId, quantity: count }],
+        reference_type: args.referenceType,
+        reference_id: args.referenceId,
+        reference_number: args.referenceNumber,
+        notes: args.notes,
+      });
+      posted.push({ godownId, count });
+    }
+  } catch (err) {
+    // Compensate already-posted legs and remove only the pieces created by this
+    // operation. Historical rows remain intact and the caller still sees the
+    // original failure.
+    for (const { godownId, count } of posted) {
+      try {
+        await processStockMovement({
+          type: 'adjustment',
+          items: [{ product_id: args.productId, godown_id: godownId, quantity: -count }],
+          reference_type: 'gem_piece_rollback',
+          reference_id: args.referenceId,
+          reference_number: args.referenceNumber,
+          notes: `Rollback failed gemstone ${args.movementType ?? 'purchase'} operation`,
+        });
+      } catch (rollbackError) {
+        console.error('[stockService] gemstone stock rollback failed', rollbackError);
+      }
+    }
+    if (insertedIds.length > 0) {
+      const { error: cleanupError } = await supabase.from('product_units').delete().in('id', insertedIds);
+      if (cleanupError) console.error('[stockService] gemstone piece cleanup failed', cleanupError);
+    }
+    throw err;
   }
 }
 

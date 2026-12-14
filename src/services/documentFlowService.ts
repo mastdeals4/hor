@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { fireAutomation } from './automationService';
 
 export interface SalesOrderItemInput {
   product_id: string;
@@ -99,6 +100,19 @@ export async function createInvoice(
     p_payload: payload,
   });
   if (error) throw error;
+  const { data: invoice, error: invoiceReadError } = await supabase
+    .from('invoices')
+    .select('id, invoice_number, customer_name, customer_phone, total_amount')
+    .eq('id', data)
+    .maybeSingle();
+  if (invoiceReadError) throw invoiceReadError;
+  if (invoice) {
+    await fireAutomation('invoice_created', {
+      entity_type: 'invoice', entity_id: invoice.id, entity_name: invoice.invoice_number,
+      customer_name: invoice.customer_name || '', customer_phone: invoice.customer_phone || '',
+      invoice_number: invoice.invoice_number, amount: invoice.total_amount,
+    });
+  }
   return data as string;
 }
 
@@ -121,6 +135,7 @@ export interface StockShortfall {
   godown_name: string;
   needed: number;
   available: number;
+  alt_godowns?: string;
 }
 
 /** Pre-flight check: returns list of items that don't have enough stock. Empty = OK to proceed. */
@@ -165,11 +180,36 @@ export async function checkStockForSalesOrder(salesOrderId: string): Promise<Sto
     const available = stockRows && stockRows.length > 0 ? Number(stockRows[0].quantity) : 0;
 
     if (available < item.quantity) {
+      let altInfo = '';
+      try {
+        let altQuery = supabase
+          .from('godown_stock')
+          .select('godown_id, quantity')
+          .eq('product_id', item.product_id)
+          .neq('godown_id', item.godown_id)
+          .gt('quantity', 0);
+        if (item.variant_id) {
+          altQuery = altQuery.eq('variant_id', item.variant_id);
+        } else {
+          altQuery = altQuery.is('variant_id', null);
+        }
+        const { data: altRows } = await altQuery;
+        if (altRows && altRows.length > 0) {
+          const altGids = altRows.map(r => r.godown_id).filter(Boolean);
+          const { data: altGData } = await supabase.from('godowns').select('id, name').in('id', altGids);
+          const altGMap = Object.fromEntries((altGData || []).map(g => [g.id, g.name]));
+          altInfo = altRows.map(r => `${altGMap[r.godown_id] || 'Other godown'}: ${r.quantity}`).join(', ');
+        }
+      } catch {
+        // Non-blocking best effort alternative lookup
+      }
+
       shortfalls.push({
         product_name: item.product_name || 'Unknown product',
         godown_name: godownMap[item.godown_id as string] || 'Unknown godown',
         needed: item.quantity,
         available,
+        alt_godowns: altInfo || undefined,
       });
     }
   }

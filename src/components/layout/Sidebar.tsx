@@ -16,7 +16,7 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
-  const { profile, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, signOut } = useAuth();
+  const { profile, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, canAccessReports, signOut } = useAuth();
   const [unpaidInvoices, setUnpaidInvoices] = useState(0);
   const [unreadReminders, setUnreadReminders] = useState(0);
   const [reminders, setReminders] = useState<Reminder[]>([]);
@@ -41,7 +41,9 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
   useEffect(() => {
     const loadBadges = async () => {
       const [invoiceRes, reminderRes] = await Promise.all([
-        supabase.from('invoices').select('id', { count: 'exact', head: true }).neq('status', 'paid').neq('status', 'cancelled'),
+        canAccessSales
+          ? supabase.from('invoices').select('id', { count: 'exact', head: true }).neq('status', 'paid').neq('status', 'cancelled')
+          : Promise.resolve({ count: 0, error: null }),
         supabase.from('reminders').select('id', { count: 'exact', head: true }).eq('is_read', false),
       ]);
       setUnpaidInvoices(invoiceRes.count || 0);
@@ -54,7 +56,7 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
     // Poll every 60s
     const interval = setInterval(loadBadges, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [canAccessSales]);
 
   const openReminders = async () => {
     const { data } = await supabase
@@ -132,6 +134,7 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
     if (r === 'admin') return 'Administrator';
     if (r === 'accountant') return 'Accountant';
     if (r === 'staff') return 'Staff';
+    if (r === 'office_staff') return 'Office Staff';
     return 'User';
   };
 
@@ -246,11 +249,15 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
             </>
           )}
 
-          <SectionLabel label="Analytics" />
-          <div className="space-y-0">
-            <NavItem id="reports" label="Reports" icon={BarChart2} />
-            {isAdmin && <NavItem id="automation" label="Automation" icon={Zap} />}
-          </div>
+          {(canAccessReports || isAdmin) && (
+            <>
+              <SectionLabel label="Analytics" />
+              <div className="space-y-0">
+                {canAccessReports && <NavItem id="reports" label="Reports" icon={BarChart2} />}
+                {isAdmin && <NavItem id="automation" label="Automation" icon={Zap} />}
+              </div>
+            </>
+          )}
 
           {isAdmin && (
             <>

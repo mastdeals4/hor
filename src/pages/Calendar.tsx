@@ -11,6 +11,7 @@ import {
 import { fireAutomation } from '../services/automationService';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { useToast } from '../components/ui/Toast';
+import { useAuth } from '../contexts/AuthContext';
 import type { Appointment, TravelPlan } from '../types';
 
 interface CustomerOption {
@@ -59,6 +60,7 @@ export default function CalendarPage() {
   const { saving: savingTravel, run: runTravel } = useAsyncAction();
   const { saving: deleting, run: runDelete } = useAsyncAction();
   const toast = useToast();
+  const { isOfficeStaff } = useAuth();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [upcomingAppts, setUpcomingAppts] = useState<Appointment[]>([]);
@@ -81,11 +83,13 @@ export default function CalendarPage() {
     const startDate = `${year}-${month}-01`;
     const endDate = new Date(year, currentDate.getMonth() + 1, 0).toISOString().split('T')[0];
 
-    const [apptRes, travelRes, customersRes] = await Promise.all([
-      supabase.from('appointments').select('*').gte('start_time', startDate).lte('start_time', endDate + 'T23:59:59').order('start_time'),
-      supabase.from('travel_plans').select('*').order('start_date'),
-      supabase.from('customers').select('id, name, phone').eq('is_active', true).order('name'),
-    ]);
+      let custQuery = supabase.from('customers').select('id, name, phone').eq('is_active', true);
+      if (isOfficeStaff) custQuery = custQuery.eq('category', 'B2C');
+      const [apptRes, travelRes, customersRes] = await Promise.all([
+        supabase.from('appointments').select('*').gte('start_time', startDate).lte('start_time', endDate + 'T23:59:59').order('start_time'),
+        supabase.from('travel_plans').select('*').order('start_date'),
+        custQuery.order('name'),
+      ]);
     const loadError = apptRes.error || travelRes.error || customersRes.error;
     if (loadError) {
       console.error('[Calendar] load failed', loadError);
@@ -95,7 +99,7 @@ export default function CalendarPage() {
     setAppointments(apptRes.data || []);
     setTravelPlans(travelRes.data || []);
     setCustomers((customersRes.data || []) as CustomerOption[]);
-  }, [currentDate]);
+  }, [currentDate, isOfficeStaff]);
 
   // Separate query for upcoming 7 days — runs independently of calendar month
   const loadUpcoming = useCallback(async () => {
@@ -206,6 +210,8 @@ export default function CalendarPage() {
           await updateGoogleEvent(googleEventId, payload);
         } catch (e) {
           console.error('[GCal] update failed:', e);
+          setGcError('Appointment saved locally, but Google Calendar update failed.');
+          toast.error('Google Calendar update failed; appointment will remain in HOR.');
         }
       } else if (gcConnected && !googleEventId) {
         // First sync for an existing appointment
@@ -213,6 +219,8 @@ export default function CalendarPage() {
           googleEventId = await createGoogleEvent(payload);
         } catch (e) {
           console.error('[GCal] create on edit failed:', e);
+          setGcError('Appointment saved locally, but Google Calendar sync failed.');
+          toast.error('Google Calendar sync failed; appointment will remain in HOR.');
         }
       }
       const { data, error } = await supabase
@@ -231,6 +239,8 @@ export default function CalendarPage() {
           googleEventId = await createGoogleEvent(payload);
         } catch (e) {
           console.error('[GCal] create failed:', e);
+          setGcError('Appointment saved locally, but Google Calendar sync failed.');
+          toast.error('Google Calendar sync failed; appointment was saved in HOR.');
         }
       }
       const { data, error } = await supabase
@@ -270,6 +280,8 @@ export default function CalendarPage() {
         await deleteGoogleEvent(deletingAppointment.google_event_id);
       } catch (e) {
         console.error('[GCal] delete failed:', e);
+        setGcError('Appointment was deleted in HOR, but Google Calendar deletion failed.');
+        toast.error('Google Calendar deletion failed; appointment was still removed from HOR.');
       }
     }
 

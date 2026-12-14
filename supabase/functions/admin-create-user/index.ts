@@ -46,15 +46,19 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = await req.json();
-    const { username, email, password, role } = body;
+    const { username, email, password, role, display_name } = body;
 
-    if (!username || !email || !password || password.length < 6 || !role) {
-      return new Response(JSON.stringify({ error: "username, email, password (min 6), and role are required" }), {
+    const ALLOWED_ROLES = ["admin", "staff", "accountant", "user", "office_staff"];
+    if (!username || !email || !password || password.length < 6 || !role || !ALLOWED_ROLES.includes(role)) {
+      return new Response(JSON.stringify({ error: "username, email, password (min 6), and valid role are required" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     const normalizedUsername = username.trim().toLowerCase();
+    const resolvedDisplayName = (typeof display_name === "string" && display_name.trim())
+      ? display_name.trim()
+      : (normalizedUsername.charAt(0).toUpperCase() + normalizedUsername.slice(1));
 
     const adminClient = createClient(
       Deno.env.get("SUPABASE_URL")!,
@@ -65,7 +69,7 @@ Deno.serve(async (req: Request) => {
       email,
       password,
       email_confirm: true,
-      user_metadata: { display_name: normalizedUsername, role },
+      user_metadata: { display_name: resolvedDisplayName, role },
     });
 
     if (createErr) {
@@ -78,7 +82,7 @@ Deno.serve(async (req: Request) => {
       id: newUser.user.id,
       email,
       username: normalizedUsername,
-      display_name: normalizedUsername,
+      display_name: resolvedDisplayName,
       role,
     });
 

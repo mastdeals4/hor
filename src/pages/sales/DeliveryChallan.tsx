@@ -272,42 +272,9 @@ export default function DeliveryChallan({ onNavigate }: DeliveryChallanProps) {
 
   const handleEdit = () => {
     if (!editChallan) return;
-    runSave(async () => {
-      await supabase.from('delivery_challans').update({
-        sales_order_id: form.sales_order_id || null,
-        customer_id: form.customer_id || null,
-        customer_name: form.customer_name,
-        customer_phone: form.customer_phone,
-        customer_address: form.customer_address,
-        customer_address2: form.customer_address2,
-        customer_city: form.customer_city,
-        customer_state: form.customer_state,
-        customer_pincode: form.customer_pincode,
-        challan_date: form.challan_date,
-        dispatch_mode: form.dispatch_mode,
-        courier_company: form.courier_company,
-        tracking_number: form.tracking_number,
-        notes: form.notes,
-      }).eq('id', editChallan.id);
-      await supabase.from('delivery_challan_items').delete().eq('delivery_challan_id', editChallan.id);
-      await supabase.from('delivery_challan_items').insert(
-        items.filter(i => i.product_name).map(i => ({
-          delivery_challan_id: editChallan.id,
-          product_id: i.product_id || null,
-          product_name: i.product_name,
-          unit: i.unit,
-          quantity: parseFloat(i.quantity) || 0,
-          unit_price: parseFloat(i.unit_price) || 0,
-          discount_pct: parseFloat(i.discount_pct) || 0,
-          total_price: i.total_price,
-          gemstone_weight: (i.gemstone_weight || 0) > 0 ? i.gemstone_weight : null,
-          variant_id: i.variant_id || null,
-        }))
-      );
-      setShowModal(false);
-      setEditChallan(null);
-      loadData();
-    }, { success: 'Delivery challan updated' });
+    toast.error('Delivery Challan lines cannot be edited after stock is posted. Cancel and recreate it if a correction is required.');
+    setShowModal(false);
+    setEditChallan(null);
   };
 
   const [soNumberMap, setSoNumberMap] = useState<Record<string, { so_number: string; is_b2b: boolean }>>({});

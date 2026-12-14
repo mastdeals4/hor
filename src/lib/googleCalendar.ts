@@ -3,21 +3,28 @@ const SCOPES = 'https://www.googleapis.com/auth/calendar.events';
 const TOKEN_KEY = 'gc_access_token';
 const TOKEN_EXPIRY_KEY = 'gc_token_expiry';
 
+function tokenStore(): Storage {
+  return window.sessionStorage;
+}
+
 export function isGoogleConnected(): boolean {
-  const token = localStorage.getItem(TOKEN_KEY);
-  const expiry = localStorage.getItem(TOKEN_EXPIRY_KEY);
+  const token = tokenStore().getItem(TOKEN_KEY);
+  const expiry = tokenStore().getItem(TOKEN_EXPIRY_KEY);
   if (!token || !expiry) return false;
   return Date.now() < parseInt(expiry, 10);
 }
 
 export function disconnectGoogle(): void {
+  tokenStore().removeItem(TOKEN_KEY);
+  tokenStore().removeItem(TOKEN_EXPIRY_KEY);
+  // Remove tokens written by older builds; do not keep bearer tokens persisted.
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(TOKEN_EXPIRY_KEY);
 }
 
 function getStoredToken(): string | null {
   if (!isGoogleConnected()) return null;
-  return localStorage.getItem(TOKEN_KEY);
+  return tokenStore().getItem(TOKEN_KEY);
 }
 
 export function getGoogleClientId(): string {
@@ -52,8 +59,8 @@ export async function connectGoogle(): Promise<void> {
           return;
         }
         const expiresInMs = (parseInt(response.expires_in, 10) || 3600) * 1000;
-        localStorage.setItem(TOKEN_KEY, response.access_token);
-        localStorage.setItem(TOKEN_EXPIRY_KEY, String(Date.now() + expiresInMs));
+        tokenStore().setItem(TOKEN_KEY, response.access_token);
+        tokenStore().setItem(TOKEN_EXPIRY_KEY, String(Date.now() + expiresInMs));
         resolve();
       },
     });

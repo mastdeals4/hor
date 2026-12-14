@@ -264,6 +264,9 @@ export default function SalesReturns() {
   const handleDelete = async () => {
     if (!selectedReturn) return;
     await runDelete(async () => {
+      if (selectedReturn.status === 'processed') {
+        throw new Error('A processed return cannot be cancelled without a stock-reversal operation.');
+      }
       const { error } = await supabase.from('sales_returns').update({ status: 'cancelled' }).eq('id', selectedReturn.id);
       if (error) throw error;
       setShowDeleteConfirm(false);
@@ -286,43 +289,28 @@ export default function SalesReturns() {
       setRowItems(prev => ({ ...prev, [ret.id]: retItems }));
     }
 
-    // Build per-product godown map from the original invoice items.
-    // Falls back to the first active godown if the invoice link is missing.
-    const godownByProduct: Record<string, any> = {};
+    // Build the exact product/variant godown map from the original invoice.
+    // Never substitute an arbitrary active godown for a missing origin.
+    const godownByProduct: Record<string, string> = {};
+    const godownByProductVariant: Record<string, string> = {};
     if (ret.invoice_id) {
       const { data: invItems } = await supabase
-        .from('invoice_items').select('product_id, godown_id').eq('invoice_id', ret.invoice_id);
+        .from('invoice_items').select('product_id, variant_id, godown_id').eq('invoice_id', ret.invoice_id);
       for (const ii of (invItems || [])) {
         if (ii.product_id && ii.godown_id) {
           godownByProduct[ii.product_id] = ii.godown_id;
+          if (ii.variant_id) godownByProductVariant[`${ii.product_id}|${ii.variant_id}`] = ii.godown_id;
         }
       }
     }
-
-    // Fallback godown in case invoice items have no godown_id.
-    let fallbackGodownId: string | null = null;
-    const missingGodown = retItems.some(
-      i => i.return_to_stock && i.product_id && !godownByProduct[i.product_id]
-    );
-    if (missingGodown) {
-      const { data: godownList, error: gErr } = await supabase
-        .from('godowns').select('id').eq('is_active', true).order('name').limit(1);
-      if (gErr) throw gErr;
-      fallbackGodownId = godownList && godownList.length > 0 ? godownList[0].id : null;
+    const missingGodown = retItems.filter(i => {
+      if (!i.return_to_stock || !i.product_id) return false;
+      const key = `${i.product_id}|${(i as any).variant_id || ''}`;
+      return !(godownByProductVariant[key] || godownByProduct[i.product_id]);
+    });
+    if (missingGodown.length > 0) {
+      throw new Error('Cannot process return-to-stock: the originating invoice/DC godown is missing.');
     }
-
-    const restockItems = retItems
-      .filter(i => i.return_to_stock && i.product_id)
-      .map(i => {
-        const godownId = godownByProduct[i.product_id as string] || fallbackGodownId;
-        if (!godownId) return null;
-        return {
-          product_id: i.product_id as string,
-          godown_id: godownId,
-          quantity: i.quantity,
-        };
-      })
-      .filter(Boolean) as { product_id: string; godown_id: string; quantity: number }[];
 
     const { error: processError } = await supabase.rpc('process_sales_return_atomic', {
       p_operation_key: `sales-return:${ret.id}`,
@@ -333,7 +321,8 @@ export default function SalesReturns() {
       p_customer_name: ret.customer_name,
       p_amount: ret.total_amount,
       p_items: retItems.map(i => {
-        const godownId = i.product_id ? (godownByProduct[i.product_id] || fallbackGodownId) : null;
+        const key = `${i.product_id || ''}|${(i as any).variant_id || ''}`;
+        const godownId = i.product_id ? (godownByProductVariant[key] || godownByProduct[i.product_id]) : null;
         return {
           product_id: i.product_id,
           godown_id: godownId,

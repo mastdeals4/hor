@@ -5,6 +5,7 @@ import { formatCurrency, formatDate, generateId } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
 import EmptyState from '../../components/ui/EmptyState';
 import { useAsyncAction } from '../../hooks/useAsyncAction';
+import { useToast } from '../../components/ui/Toast';
 import { required, positiveNumber } from '../../lib/validate';
 import type { JournalEntry } from '../../types';
 
@@ -16,6 +17,7 @@ const ACCOUNTS = [
 ];
 
 export default function Journal() {
+  const toast = useToast();
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState({
@@ -25,10 +27,15 @@ export default function Journal() {
   });
   const { saving, run } = useAsyncAction();
 
-  useEffect(() => { loadEntries(); }, []);
+  useEffect(() => { void loadEntries(); }, []);
 
   const loadEntries = async () => {
-    const { data } = await supabase.from('journal_entries').select('*').order('journal_date', { ascending: false });
+    const { data, error } = await supabase.from('journal_entries').select('*').order('journal_date', { ascending: false });
+    if (error) {
+      console.error('[Journal] failed to load entries', error);
+      toast.error('Unable to load journal entries. Please try again.');
+      return;
+    }
     setEntries(data || []);
   };
 
@@ -47,7 +54,7 @@ export default function Journal() {
       });
       if (error) throw error;
       setShowModal(false);
-      loadEntries();
+      await loadEntries();
     },
     { success: 'Journal entry saved' }
   );
@@ -59,7 +66,7 @@ export default function Journal() {
       <div className="bg-white border-b border-neutral-100 px-6 py-4 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-neutral-900">Journal Entries</h1>
-          <p className="text-xs text-neutral-500 mt-0.5">Manual accounting adjustments</p>
+          <p className="text-xs text-neutral-500 mt-0.5">Manual memo entries (does not post to the company ledger)</p>
         </div>
         <button onClick={() => { setForm({ journal_date: new Date().toISOString().split('T')[0], description: '', debit_account: 'Accounts Receivable', credit_account: 'Sales Revenue', amount: '', notes: '' }); setShowModal(true); }} className="btn-primary">
           <Plus className="w-4 h-4" /> New Entry

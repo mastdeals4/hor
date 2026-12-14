@@ -21,6 +21,7 @@ export default function Inventory() {
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [imageUploading, setImageUploading] = useState(false);
+  const saveInProgress = useRef(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [filtered, setFiltered] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,6 +87,7 @@ export default function Inventory() {
   const [galleryUploading, setGalleryUploading] = useState(false);
   const galleryFileRef = useRef<HTMLInputElement>(null);
   const [stockForm, setStockForm] = useState({ type: 'adjustment', quantity: '', notes: '', movement_label: 'adjustment', godown_id: '', piece_weights: '' });
+  const [stockUpdating, setStockUpdating] = useState(false);
   const [selectedPieceIds, setSelectedPieceIds] = useState<Set<string>>(new Set());
   const [pieceEdits, setPieceEdits] = useState<Record<string, string>>({});
   const [pieceDeletes, setPieceDeletes] = useState<Set<string>>(new Set());
@@ -409,6 +411,8 @@ export default function Inventory() {
   };
 
   const handleSave = async () => {
+    if (saveInProgress.current) return;
+    saveInProgress.current = true;
     let imageUrl = form.image_url;
     if (pendingImageFile) {
       setImageUploading(true);
@@ -677,6 +681,8 @@ export default function Inventory() {
       }
       toast.error(`Save failed: ${friendly}`);
       console.error('[Inventory] save failed:', err);
+    } finally {
+      saveInProgress.current = false;
     }
   };
 
@@ -753,6 +759,7 @@ export default function Inventory() {
   };
 
   const handleStockUpdate = async () => {
+    if (stockUpdating) return;
     if (!selectedProduct) return;
     const qty = parseFloat(stockForm.quantity) || 0;
     const mvType = stockForm.movement_label;
@@ -761,6 +768,7 @@ export default function Inventory() {
 
     const isIn = ['purchase', 'return'].includes(mvType);
 
+    setStockUpdating(true);
     try {
       if (selectedProduct.product_type === 'gemstone') {
         const parsedWeights = stockForm.piece_weights
@@ -876,6 +884,8 @@ export default function Inventory() {
     } catch (error) {
       console.error('Error updating stock:', error);
       toast.error('Failed to update stock. Please try again.');
+    } finally {
+      setStockUpdating(false);
     }
   };
 
@@ -1135,8 +1145,8 @@ export default function Inventory() {
         footer={
           <>
             <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
-            <button onClick={handleSave} disabled={imageUploading} className="btn-primary">
-              {imageUploading ? 'Uploading...' : editing ? 'Update Product' : 'Add Product'}
+            <button onClick={handleSave} disabled={imageUploading || saveInProgress.current} className="btn-primary">
+              {imageUploading || saveInProgress.current ? 'Saving...' : editing ? 'Update Product' : 'Add Product'}
             </button>
           </>
         }
@@ -1756,7 +1766,9 @@ export default function Inventory() {
         footer={
           <>
             <button onClick={() => setShowStockModal(false)} className="btn-secondary">Cancel</button>
-            <button onClick={handleStockUpdate} className="btn-primary">Update Stock</button>
+            <button onClick={handleStockUpdate} disabled={stockUpdating} className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed">
+              {stockUpdating ? 'Updating…' : 'Update Stock'}
+            </button>
           </>
         }
       >

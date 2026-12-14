@@ -17,6 +17,8 @@ export async function getSmartRate(customerId: string, productId: string, defaul
       .maybeSingle(),
   ]);
 
+  if (rateCardRes.error) throw rateCardRes.error;
+  if (lastRateRes.error) throw lastRateRes.error;
   if (rateCardRes.data?.rate != null) return rateCardRes.data.rate;
   if (lastRateRes.data?.last_rate != null) return lastRateRes.data.last_rate;
   return defaultRate;

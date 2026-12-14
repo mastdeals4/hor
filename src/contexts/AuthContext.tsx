@@ -3,7 +3,7 @@ import type { User, Session } from '@supabase/supabase-js';
 import { supabase, getSessionWithRetry } from '../lib/supabase';
 import type { UserProfile } from '../types';
 
-export type UserRole = 'admin' | 'staff' | 'accountant' | 'user';
+export type UserRole = 'admin' | 'staff' | 'accountant' | 'user' | 'office_staff';
 
 interface AuthContextType {
   user: User | null;
@@ -13,12 +13,15 @@ interface AuthContextType {
   isAdmin: boolean;
   isAccountant: boolean;
   isStaff: boolean;
+  isOfficeStaff: boolean;
   canAccessFinance: boolean;
   canAccessExpenses: boolean;
   canAccessInventory: boolean;
   canAccessSales: boolean;
+  canAccessReports: boolean;
+  canAccessB2B: boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
-  signUp: (username: string, password: string, role: UserRole) => Promise<{ error: string | null }>;
+  signUp: (username: string, password: string, role: UserRole, customEmail?: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
 }
 
@@ -84,12 +87,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error: error?.message ?? null };
   };
 
-  const signUp = async (username: string, password: string, role: UserRole) => {
+  const signUp = async (username: string, password: string, role: UserRole, customEmail?: string) => {
     const currentSession = await getSessionWithRetry();
     if (!currentSession?.access_token) return { error: 'Not authenticated. Please reload.' };
 
     const normalizedUsername = username.trim().toLowerCase();
-    const email = `${normalizedUsername}@prachifulagar.app`;
+    const email = (customEmail && customEmail.trim().toLowerCase()) || `${normalizedUsername}@prachifulagar.app`;
 
     const res = await fetch(
       `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-create-user`,
@@ -115,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isAdmin = role === 'admin';
   const isAccountant = role === 'accountant';
   const isStaff = role === 'staff' || role === 'user';
+  const isOfficeStaff = role === 'office_staff';
 
   return (
     <AuthContext.Provider value={{
@@ -123,10 +127,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAdmin,
       isAccountant,
       isStaff,
+      isOfficeStaff,
       canAccessFinance: isAdmin || isAccountant,
       canAccessExpenses: isAdmin || isAccountant || isStaff,
       canAccessInventory: isAdmin || isStaff || isAccountant,
       canAccessSales: isAdmin || isStaff || isAccountant,
+      canAccessReports: isAdmin || isStaff || isAccountant,
+      canAccessB2B: isAdmin || isStaff || isAccountant,
       signIn, signUp, signOut,
     }}>
       {children}

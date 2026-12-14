@@ -14,6 +14,7 @@ import ActionMenu, { actionEdit, actionDelete } from '../components/ui/ActionMen
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import StatusBadge from '../components/ui/StatusBadge';
 import { useDateRange } from '../contexts/DateRangeContext';
+import { useAuth } from '../contexts/AuthContext';
 import { createSalesOrder } from '../services/documentFlowService';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { useToast } from '../components/ui/Toast';
@@ -55,6 +56,7 @@ type SalesSubTab = 'orders' | 'invoices' | 'payments';
 
 export default function CRM() {
   const { dateRange } = useDateRange();
+  const { isOfficeStaff, canAccessSales, canAccessB2B } = useAuth();
   const toast = useToast();
   const { saving: savingCustomer, run: runCustomer } = useAsyncAction();
   const { saving: savingAppt, run: runAppt } = useAsyncAction();
@@ -154,7 +156,11 @@ export default function CRM() {
   useEffect(() => { if (activeTab === 'calendar') loadCalendarData(); }, [activeTab, calDate]);
 
   const loadCustomers = async () => {
-    const { data, error } = await supabase.from('customers').select('*').eq('is_active', true).order('name');
+    let query = supabase.from('customers').select('*').eq('is_active', true);
+    if (isOfficeStaff) {
+      query = query.eq('category', 'B2C');
+    }
+    const { data, error } = await query.order('name');
     if (error) {
       console.error('[CRM] customer load failed', error);
       toast.error('Could not load clients. Please try again.');
@@ -165,6 +171,15 @@ export default function CRM() {
   };
 
   const loadProducts = async () => {
+    if (isOfficeStaff) {
+      const { data, error } = await supabase.from('website_products').select('id, name, product_type').order('name');
+      if (error) {
+        console.error('[CRM] product load failed', error);
+        return;
+      }
+      setProducts((data || []) as unknown as Product[]);
+      return;
+    }
     const { data, error } = await supabase.from('products').select('id, name, direction, product_type, selling_price, unit').eq('is_active', true).order('name');
     if (error) {
       console.error('[CRM] product load failed', error);
@@ -195,13 +210,14 @@ export default function CRM() {
   const loadCustomerDetail = async (customer: Customer) => {
     setSelectedCustomer(customer);
     setProfileTab('overview');
+    const emptyOk = Promise.resolve({ data: [], error: null } as any);
     const [notesRes, filesRes, apptRes, invRes, ordersRes, paymentsRes, recRes, vastuRes] = await Promise.all([
       supabase.from('crm_notes').select('*').eq('customer_id', customer.id).order('note_date', { ascending: false }),
       supabase.from('crm_files').select('*').eq('customer_id', customer.id).order('created_at', { ascending: false }),
       supabase.from('appointments').select('*').eq('customer_id', customer.id).order('start_time', { ascending: false }),
-      supabase.from('invoices').select('*').eq('customer_id', customer.id).order('created_at', { ascending: false }),
-      supabase.from('sales_orders').select('*').eq('customer_id', customer.id).order('created_at', { ascending: false }),
-      supabase.from('payments').select('*').eq('customer_id', customer.id).order('payment_date', { ascending: false }),
+      canAccessSales ? supabase.from('invoices').select('*').eq('customer_id', customer.id).order('created_at', { ascending: false }) : emptyOk,
+      canAccessSales ? supabase.from('sales_orders').select('*').eq('customer_id', customer.id).order('created_at', { ascending: false }) : emptyOk,
+      canAccessSales ? supabase.from('payments').select('*').eq('customer_id', customer.id).order('payment_date', { ascending: false }) : emptyOk,
       supabase.from('product_recommendations').select('*').eq('customer_id', customer.id).order('recommended_date', { ascending: false }),
       supabase.from('vastu_plans').select('*').eq('customer_id', customer.id).order('created_at', { ascending: false }),
     ]);
@@ -219,7 +235,11 @@ export default function CRM() {
     setRecommendations(recRes.data || []);
     setVastuPlans(vastuRes.data || []);
     loadCustomerDocs(customer.id);
-    loadRateCards(customer.id);
+    if (canAccessSales) {
+      loadRateCards(customer.id);
+    } else {
+      setRateCards([]);
+    }
   };
 
   const loadRateCards = async (customerId: string) => {
@@ -246,7 +266,11 @@ export default function CRM() {
       rate: parseFloat(rateCardForm.custom_rate) || 0,
       is_active: true,
     }, { onConflict: 'customer_id,product_id' });
-    if (error) return;
+    if (error) {
+      console.error('[CRM] rate-card save failed', error);
+      toast.error(`Could not save customer rate: ${error.message}`);
+      return;
+    }
     setShowRateCardModal(false);
     setRateCardForm({ product_id: '', custom_rate: '' });
     loadRateCards(selectedCustomer.id);
@@ -345,7 +369,7 @@ export default function CRM() {
       const { error } = await supabase.from('customers').insert({
         name: form.name, phone: form.phone, alt_phone: form.alt_phone, email: form.email,
         address: form.address, address2: form.address2, city: form.city, state: form.state, pincode: form.pincode,
-        category: form.category, notes: form.notes,
+        category: isOfficeStaff ? 'B2C' : form.category, notes: form.notes,
         opening_balance: 0, balance: 0, total_revenue: 0, tags: form.tags,
         conversion_stage: 'Lead',
       });
@@ -397,11 +421,11 @@ export default function CRM() {
         city: editCustomerForm.city,
         state: editCustomerForm.state,
         pincode: editCustomerForm.pincode,
-        category: editCustomerForm.category,
+        category: isOfficeStaff ? 'B2C' : editCustomerForm.category,
         notes: editCustomerForm.notes,
         project_status: editCustomerForm.project_status,
         conversion_stage: editCustomerForm.conversion_stage,
-        project_value: parseFloat(editCustomerForm.project_value) || 0,
+        ...(isOfficeStaff ? {} : { project_value: parseFloat(editCustomerForm.project_value) || 0 }),
         next_followup_date: editCustomerForm.next_followup_date || null,
         customer_score: score,
         tags: editCustomerForm.tags,
@@ -635,8 +659,10 @@ export default function CRM() {
     const data = filtered.map(c => ({
       Name: c.name, Phone: c.phone || '', Email: c.email || '',
       City: c.city || '', State: c.state || '', Category: c.category,
-      Stage: c.conversion_stage || '', 'Project Value': c.project_value || 0,
-      'Customer Score': c.customer_score || 0, 'Total Revenue': c.total_revenue || 0,
+      Stage: c.conversion_stage || '',
+      ...(isOfficeStaff ? {} : { 'Project Value': c.project_value || 0 }),
+      'Customer Score': c.customer_score || 0,
+      ...(isOfficeStaff ? {} : { 'Total Revenue': c.total_revenue || 0 }),
       'Next Followup': c.next_followup_date || '',
     }));
     exportToCSV(data, 'clients');
@@ -750,8 +776,10 @@ export default function CRM() {
       { id: 'appointments', label: 'Appointments', count: appointments.length },
       { id: 'documents', label: 'Documents', count: documents.length },
       { id: 'recommendations', label: 'Recommendations', count: recommendations.length },
-      { id: 'sales', label: 'Sales History' },
-      { id: 'rate-cards', label: 'Rate Cards', count: rateCards.length || undefined },
+      ...(canAccessSales ? [
+        { id: 'sales' as ProfileTab, label: 'Sales History' },
+        { id: 'rate-cards' as ProfileTab, label: 'Rate Cards', count: rateCards.length || undefined },
+      ] : []),
     ];
 
     const stageIndex = CONVERSION_STAGES.indexOf(selectedCustomer.conversion_stage || 'Lead');
@@ -774,7 +802,9 @@ export default function CRM() {
               </a>
             )}
             <button onClick={handleEditCustomer} className="btn-secondary text-xs py-1.5 px-3">Edit</button>
-            <button onClick={() => setConfirmDeactivate(true)} className="btn-secondary text-xs py-1.5 px-3 text-error-600 hover:bg-error-50">Deactivate</button>
+            {!isOfficeStaff && (
+              <button onClick={() => setConfirmDeactivate(true)} className="btn-secondary text-xs py-1.5 px-3 text-error-600 hover:bg-error-50">Deactivate</button>
+            )}
             <button onClick={() => { setNoteForm({ note_type: 'Note', title: '', content: '' }); setEditingNote(null); setShowNoteModal(true); }} className="btn-secondary">
               <Plus className="w-4 h-4" /> Note
             </button>
@@ -970,7 +1000,7 @@ export default function CRM() {
                     <p className="text-xs text-neutral-400 mt-0.5">Direction-wise product placements for this client</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {vastuPlans.length > 0 && (
+                    {canAccessSales && vastuPlans.length > 0 && (
                       <button onClick={() => setShowConvertSOModal(true)}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-success-50 text-success-700 border border-success-200 hover:bg-success-100 transition-colors">
                         <ArrowRight className="w-3.5 h-3.5" /> Convert to Sales Order
@@ -1361,9 +1391,11 @@ export default function CRM() {
               <h3 className="text-sm font-semibold text-neutral-800 mb-3">Business Summary</h3>
               <div className="space-y-3">
                 {[
-                  { label: 'Total Revenue', value: formatCurrency(totalRevenue), color: 'text-primary-700 text-lg font-bold' },
-                  { label: 'Outstanding Balance', value: `${formatCurrency(Math.abs(selectedCustomer.balance))} ${selectedCustomer.balance > 0 ? '(Receivable)' : '(Clear)'}`, color: selectedCustomer.balance > 0 ? 'text-error-600 text-sm font-semibold' : 'text-success-600 text-sm font-semibold' },
-                  { label: 'Project Value', value: formatCurrency(selectedCustomer.project_value || 0), color: 'text-neutral-800 text-sm font-semibold' },
+                  ...(isOfficeStaff ? [] : [
+                    { label: 'Total Revenue', value: formatCurrency(totalRevenue), color: 'text-primary-700 text-lg font-bold' },
+                    { label: 'Outstanding Balance', value: `${formatCurrency(Math.abs(selectedCustomer.balance))} ${selectedCustomer.balance > 0 ? '(Receivable)' : '(Clear)'}`, color: selectedCustomer.balance > 0 ? 'text-error-600 text-sm font-semibold' : 'text-success-600 text-sm font-semibold' },
+                    { label: 'Project Value', value: formatCurrency(selectedCustomer.project_value || 0), color: 'text-neutral-800 text-sm font-semibold' },
+                  ]),
                   { label: 'Last Interaction', value: lastInteraction ? formatDate(lastInteraction) : 'Never', color: 'text-neutral-800 text-sm font-semibold' },
                   { label: 'Total Appointments', value: String(appointments.length), color: 'text-neutral-800 text-sm font-semibold' },
                   { label: 'Documents', value: String(documents.length), color: 'text-neutral-800 text-sm font-semibold' },
@@ -1624,9 +1656,9 @@ export default function CRM() {
             </div>
             <div>
               <label className="label">Customer Type</label>
-              <select value={editCustomerForm.category} onChange={e => setEditCustomerForm(f => ({ ...f, category: e.target.value as 'B2B' | 'B2C' }))} className="input">
+              <select value={isOfficeStaff ? 'B2C' : editCustomerForm.category} onChange={e => setEditCustomerForm(f => ({ ...f, category: e.target.value as 'B2B' | 'B2C' }))} disabled={isOfficeStaff} className="input">
                 <option value="B2C">B2C (Individual Client)</option>
-                <option value="B2B">B2B (Astrologer / Reseller)</option>
+                {canAccessB2B && <option value="B2B">B2B (Astrologer / Reseller)</option>}
               </select>
             </div>
             <div>
@@ -1635,10 +1667,12 @@ export default function CRM() {
                 {CONVERSION_STAGES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
-            <div>
-              <label className="label">Project Value (₹)</label>
-              <input type="number" value={editCustomerForm.project_value} onChange={e => setEditCustomerForm(f => ({ ...f, project_value: e.target.value }))} className="input" placeholder="0" />
-            </div>
+            {!isOfficeStaff && (
+              <div>
+                <label className="label">Project Value (₹)</label>
+                <input type="number" value={editCustomerForm.project_value} onChange={e => setEditCustomerForm(f => ({ ...f, project_value: e.target.value }))} className="input" placeholder="0" />
+              </div>
+            )}
             <div>
               <label className="label">Next Follow-up Date</label>
               <input type="date" value={editCustomerForm.next_followup_date} onChange={e => setEditCustomerForm(f => ({ ...f, next_followup_date: e.target.value }))} className="input" />
@@ -1785,13 +1819,17 @@ export default function CRM() {
       {activeTab === 'clients' && (
         <div className="p-6 space-y-4">
           <div className="flex items-center gap-2 flex-wrap">
-            {['All','B2B','B2C'].map(c => (
-              <button key={c} onClick={() => setCategory(c)}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${category === c ? 'bg-primary-600 text-white' : 'bg-white border border-neutral-200 text-neutral-600 hover:bg-neutral-50'}`}>
-                {c === 'All' ? 'All' : c}
-              </button>
-            ))}
-            <div className="w-px h-4 bg-neutral-200" />
+            {canAccessB2B && (
+              <>
+                {['All','B2B','B2C'].map(c => (
+                  <button key={c} onClick={() => setCategory(c)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${category === c ? 'bg-primary-600 text-white' : 'bg-white border border-neutral-200 text-neutral-600 hover:bg-neutral-50'}`}>
+                    {c === 'All' ? 'All' : c}
+                  </button>
+                ))}
+                <div className="w-px h-4 bg-neutral-200" />
+              </>
+            )}
             {['All',...CONVERSION_STAGES].map(s => (
               <button key={s} onClick={() => setStageFilter(s)}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${stageFilter === s ? 'bg-neutral-800 text-white' : 'bg-white border border-neutral-200 text-neutral-600 hover:bg-neutral-50'}`}>
@@ -2003,9 +2041,9 @@ export default function CRM() {
           </div>
           <div>
             <label className="label">Customer Type</label>
-            <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as 'B2B' | 'B2C' }))} className="input">
+            <select value={isOfficeStaff ? 'B2C' : form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as 'B2B' | 'B2C' }))} disabled={isOfficeStaff} className="input">
               <option value="B2C">B2C (Individual Client)</option>
-              <option value="B2B">B2B (Astrologer / Reseller)</option>
+              {canAccessB2B && <option value="B2B">B2B (Astrologer / Reseller)</option>}
             </select>
           </div>
           <div>

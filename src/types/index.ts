@@ -606,7 +606,7 @@ export interface AutomationRule {
 
 export interface UserProfile {
   id: string;
-  role: 'admin' | 'staff' | 'accountant' | 'user';
+  role: 'admin' | 'staff' | 'accountant' | 'user' | 'office_staff';
   username: string;
   display_name: string;
   email: string;

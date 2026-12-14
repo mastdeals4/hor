@@ -75,6 +75,7 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
   const [cancelSOTarget, setCancelSOTarget] = useState<SalesOrder | null>(null);
+  const [cancellingSO, setCancellingSO] = useState(false);
   const [openRowMenu, setOpenRowMenu] = useState<string | null>(null);
   const [lineUnits, setLineUnits] = useState<Record<number, ProductUnit[]>>({});
   const [variantsMap, setVariantsMap] = useState<Record<string, ProductVariant[]>>({});
@@ -428,6 +429,35 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
           next[i].unit_price = String(prod.selling_price);
           next[i].b2b_price = String(prod.selling_price);
         }
+        if (value && next[i].product_id) {
+          const currentGid = next[i].godown_id;
+          const vKey = `${currentGid}:${next[i].product_id}:${value}`;
+          if (!currentGid || godownStockMap[vKey] === 0 || godownStockMap[vKey] === undefined) {
+            void (async () => {
+              const session = await ensureSessionForApi();
+              if (!session) return;
+              const { data: vStock } = await supabase
+                .from('godown_stock')
+                .select('godown_id, quantity')
+                .eq('variant_id', value)
+                .gt('quantity', 0)
+                .order('quantity', { ascending: false })
+                .limit(1);
+              if (vStock && vStock.length > 0 && vStock[0].godown_id) {
+                const bestGodown = vStock[0].godown_id;
+                setItems(curr => {
+                  if (curr[i]?.variant_id === value) {
+                    const updated = [...curr];
+                    updated[i] = { ...updated[i], godown_id: bestGodown };
+                    return updated;
+                  }
+                  return curr;
+                });
+                loadGodownStock(bestGodown, [next[i].product_id]);
+              }
+            })();
+          }
+        }
       }
       const prod = products.find(p => p.id === next[i].product_id);
       const pType = prod ? getProductType(prod) : 'simple';
@@ -497,8 +527,14 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
     if (!item.godown_id) return null;
     const variantKey = item.variant_id ? `${item.godown_id}:${item.product_id}:${item.variant_id}` : '';
     const totalKey = `${item.godown_id}:${item.product_id}:*`;
-    if (variantKey && godownStockMap[variantKey] !== undefined) {
-      return godownStockMap[variantKey];
+    if (variantKey) {
+      if (godownStockMap[variantKey] !== undefined) {
+        return godownStockMap[variantKey];
+      }
+      if (godownStockMap[totalKey] !== undefined) {
+        return 0;
+      }
+      return null;
     }
     if (godownStockMap[totalKey] !== undefined) {
       return godownStockMap[totalKey];
@@ -867,25 +903,15 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
         throw new Error('Cancel safety check failed. Linked documents must be cancelled before deleting this order.');
       }
 
-      // 3. Hard-delete documents (cancel RPCs soft-cancelled them; now remove rows).
-      for (const inv of (linkedInvs || [])) {
-        await supabase.from('invoice_items').delete().eq('invoice_id', inv.id);
-        await supabase.from('invoices').delete().eq('id', inv.id);
-      }
-      for (const dc of (linkedDCs || [])) {
-        await supabase.from('delivery_challan_items').delete().eq('delivery_challan_id', dc.id);
-        await supabase.from('delivery_challans').delete().eq('id', dc.id);
-      }
-
-      await revertGemPiecesSold({ referenceType: 'sales_order', referenceId: soId });
-
-      const { error: soItemsErr } = await supabase.from('sales_order_items').delete().eq('sales_order_id', soId);
-      if (soItemsErr) throw soItemsErr;
-      const { error: soDelErr } = await supabase.from('sales_orders').delete().eq('id', soId);
-      if (soDelErr) throw soDelErr;
+      // Preserve cancelled documents and their audit references. Never
+      // hard-delete a document whose stock/ledger history has been posted.
+      const { error: soCancelErr } = await supabase.from('sales_orders').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', soId);
+      if (soCancelErr) throw soCancelErr;
 
       setDeleteTarget(null);
       setLinkedInfo(null);
+      setShowConfirm(false);
+      toast.success('Sales order cancelled; audit documents were preserved.');
       loadData();
     } catch (err) {
       console.error('Failed to delete sales order:', err);
@@ -934,9 +960,10 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
     try {
       const shortfalls = await checkStockForSalesOrder(order.id);
       if (shortfalls.length > 0) {
-        const lines = shortfalls.map(s =>
-          `• ${s.product_name} (${s.godown_name}): need ${s.needed}, have ${s.available}`
-        );
+        const lines = shortfalls.map(s => {
+          const altHint = s.alt_godowns ? ` [Stock found in: ${s.alt_godowns}]` : '';
+          return `• ${s.product_name} (${s.godown_name}): need ${s.needed}, have ${s.available}${altHint}`;
+        });
         toast.error(`Insufficient stock:\n${lines.join('\n')}`);
         return;
       }
@@ -1547,13 +1574,13 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
                 <Trash2 className="w-5 h-5 text-error-600" />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-neutral-900">Delete Sales Order</h3>
+                <h3 className="text-sm font-semibold text-neutral-900">Cancel Sales Order</h3>
                 <p className="text-sm text-neutral-500 mt-1">
-                  Delete <span className="font-semibold text-neutral-800">{deleteTarget.so_number}</span>?
+                  Cancel <span className="font-semibold text-neutral-800">{deleteTarget.so_number}</span>?
                 </p>
                 {linkedInfo && (linkedInfo.invoices > 0 || linkedInfo.challans > 0) && (
                   <div className="mt-2 p-2.5 bg-warning-50 border border-warning-200 rounded-lg">
-                    <p className="text-xs font-semibold text-warning-700 mb-1">⚠️ This will also delete:</p>
+                    <p className="text-xs font-semibold text-warning-700 mb-1">⚠️ Linked documents will be cancelled and preserved:</p>
                     <ul className="text-xs text-warning-600 space-y-0.5">
                       {linkedInfo.invoices > 0 && <li>• {linkedInfo.invoices} linked invoice{linkedInfo.invoices > 1 ? 's' : ''}</li>}
                       {linkedInfo.challans > 0 && <li>• {linkedInfo.challans} delivery challan{linkedInfo.challans > 1 ? 's' : ''}</li>}
@@ -1566,7 +1593,7 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
               <button onClick={() => { setShowConfirm(false); setDeleteTarget(null); setLinkedInfo(null); }} disabled={deleting} className="btn-secondary text-xs">Cancel</button>
               <button onClick={handleDelete} disabled={deleting}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-error-600 hover:bg-error-700 disabled:opacity-60 transition-colors flex items-center gap-1.5">
-                {deleting ? <><div className="w-3 h-3 border-2 border-white/60 border-t-white rounded-full animate-spin" /> Deleting...</> : <><Trash2 className="w-3 h-3" /> Delete All</>}
+                {deleting ? <><div className="w-3 h-3 border-2 border-white/60 border-t-white rounded-full animate-spin" /> Cancelling...</> : <><Trash2 className="w-3 h-3" /> Cancel Order</>}
               </button>
             </div>
           </div>
@@ -1578,17 +1605,30 @@ export default function SalesOrders({ onNavigate }: SalesOrdersProps) {
         onClose={() => setCancelSOTarget(null)}
         onConfirm={async () => {
           if (!cancelSOTarget) return;
+          if (cancellingSO) return;
+          setCancellingSO(true);
           const session = await ensureSessionForApi();
-          if (!session) return;
-          await revertGemPiecesSold({ referenceType: 'sales_order', referenceId: cancelSOTarget.id });
-          await supabase.from('sales_orders').update({ status: 'cancelled' }).eq('id', cancelSOTarget.id);
-          setCancelSOTarget(null);
-          loadData();
+          if (!session) { setCancellingSO(false); return; }
+          try {
+            await revertGemPiecesSold({ referenceType: 'sales_order', referenceId: cancelSOTarget.id });
+            const { error } = await supabase.from('sales_orders').update({ status: 'cancelled' }).eq('id', cancelSOTarget.id);
+            if (error) throw error;
+            setCancelSOTarget(null);
+            toast.success('Sales order cancelled.');
+            await loadData();
+          } catch (err) {
+            console.error('Failed to cancel sales order:', err);
+            toast.error(err instanceof Error ? err.message : 'Failed to cancel sales order');
+          } finally {
+            setCancellingSO(false);
+          }
         }}
         title="Cancel Sales Order"
         message={cancelSOTarget ? `Cancel order ${cancelSOTarget.so_number} for ${cancelSOTarget.customer_name}? This cannot be undone.` : ''}
         confirmLabel="Yes, Cancel"
         isDanger
+        // Keep the dialog open until the async cancellation has actually succeeded.
+        suppressAutoClose
       />
 
       {/* Full-screen print preview — same UX as Invoice */}

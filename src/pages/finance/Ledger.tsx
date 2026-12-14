@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Search, BookOpen, TrendingUp, TrendingDown, Download, CreditCard, Filter, CheckCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { formatCurrency, formatDate } from '../../lib/utils';
+import { formatCurrency, formatDate, nextDocNumber } from '../../lib/utils';
 import { useDateRange } from '../../contexts/DateRangeContext';
 import Modal from '../../components/ui/Modal';
 import { useAsyncAction } from '../../hooks/useAsyncAction';
@@ -280,7 +280,7 @@ export default function Ledger() {
     const amount = parseFloat(settleAmount);
     if (!amount || amount <= 0) throw new Error('Settlement amount must be greater than zero.');
 
-    const payNum = settlePaymentNumber || `PAY-${Date.now().toString().slice(-6)}`;
+    const payNum = settlePaymentNumber || await nextDocNumber('PAY', supabase);
     const today = new Date();
     const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
 
@@ -432,7 +432,7 @@ export default function Ledger() {
                   <Download className="w-3.5 h-3.5" /> Statement
                 </button>
                 {(selectedPartyBalance || 0) > 0 && (
-                  <button onClick={() => { setSettleAmount(String(selectedPartyBalance)); setSettlePaymentNumber(`PAY-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`); setShowSettleModal(true); }}
+                  <button onClick={() => { setSettleAmount(String(selectedPartyBalance)); setSettlePaymentNumber(''); setShowSettleModal(true); }}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary-600 text-white hover:bg-primary-700 transition-colors">
                     <CreditCard className="w-3.5 h-3.5" /> Settle Payment
                   </button>

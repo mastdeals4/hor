@@ -463,7 +463,7 @@ export default function Invoices({ onNavigate: _onNavigate, prefillFromDC }: Inv
     const [itemsRes, dispatchRes, paymentsRes] = await Promise.all([
       supabase.from('invoice_items').select('*').eq('invoice_id', inv.id),
       supabase.from('dispatch_entries').select('dispatch_number, status').eq('invoice_id', inv.id),
-      supabase.from('invoice_payments').select('amount, payment_date, payment_mode').eq('invoice_id', inv.id).order('payment_date'),
+      supabase.from('payments').select('amount, payment_date, payment_mode, payment_number').eq('invoice_id', inv.id).order('payment_date'),
     ]);
     setViewItems((itemsRes.data || []).map(i => ({
       product_id: i.product_id || '',

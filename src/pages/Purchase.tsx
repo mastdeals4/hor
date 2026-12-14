@@ -374,7 +374,7 @@ export default function Purchase() {
     runSave(async () => {
 
     if (editingEntry) {
-      await supabase.from('purchase_entries').update({
+      const { error: updateError } = await supabase.from('purchase_entries').update({
         supplier_id: form.supplier_id || null,
         supplier_name: form.supplier_name,
         entry_date: form.entry_date,
@@ -385,8 +385,10 @@ export default function Purchase() {
         expected_delivery_date: form.expected_delivery_date || null,
         updated_at: new Date().toISOString(),
       }).eq('id', editingEntry.id);
+      if (updateError) throw updateError;
 
-      await supabase.from('purchase_entry_items').delete().eq('purchase_entry_id', editingEntry.id);
+      const { error: deleteItemsError } = await supabase.from('purchase_entry_items').delete().eq('purchase_entry_id', editingEntry.id);
+      if (deleteItemsError) throw deleteItemsError;
       const updatedItems = items.filter(i => i.product_name).map(i => {
         const variant = i.variant_id ? (variantsMap[i.product_id] || []).find(v => v.id === i.variant_id) : undefined;
         const displayName = variant ? `${i.product_name} (${variant.name})` : i.product_name;
@@ -401,11 +403,12 @@ export default function Purchase() {
           variant_id: i.variant_id || null,
         };
       });
-      await supabase.from('purchase_entry_items').insert(updatedItems);
+      const { error: insertItemsError } = await supabase.from('purchase_entry_items').insert(updatedItems);
+      if (insertItemsError) throw insertItemsError;
       setEntryItems(prev => ({ ...prev, [editingEntry.id]: updatedItems }));
     } else {
       const entryNumber = await nextDocNumber('PO', supabase);
-      const { data: entry } = await supabase.from('purchase_entries').insert({
+      const { data: entry, error: entryError } = await supabase.from('purchase_entries').insert({
         entry_number: entryNumber,
         supplier_id: form.supplier_id || null,
         supplier_name: form.supplier_name,
@@ -419,6 +422,8 @@ export default function Purchase() {
         received_qty: 0,
       }).select().single();
 
+      if (entryError) throw entryError;
+      if (!entry) throw new Error('Purchase entry was not created.');
       if (entry) {
         const entryItemPayload = items.filter(i => i.product_name).map(i => {
           const variant = i.variant_id ? (variantsMap[i.product_id] || []).find(v => v.id === i.variant_id) : undefined;
@@ -434,19 +439,21 @@ export default function Purchase() {
             variant_id: i.variant_id || null,
           };
         });
-        await supabase.from('purchase_entry_items').insert(entryItemPayload);
+        const { error: entryItemsError } = await supabase.from('purchase_entry_items').insert(entryItemPayload);
+        if (entryItemsError) throw entryItemsError;
 
         for (const item of items.filter(i => i.product_id)) {
           const prod = products.find(p => p.id === item.product_id);
           if (parseFloat(item.unit_price) || prod?.purchase_price) {
-            await supabase.from('products').update({
+            const { error: productError } = await supabase.from('products').update({
               purchase_price: parseFloat(item.unit_price) || (prod?.purchase_price ?? 0),
               updated_at: new Date().toISOString(),
             }).eq('id', item.product_id);
+            if (productError) throw productError;
           }
         }
 
-        await supabase.from('ledger_entries').insert({
+        const { error: ledgerError } = await supabase.from('ledger_entries').insert({
           entry_date: form.entry_date,
           entry_type: 'credit',
           account_type: 'supplier',
@@ -457,14 +464,17 @@ export default function Purchase() {
           description: 'Purchase ' + entryNumber,
           amount: subtotal,
         });
+        if (ledgerError) throw ledgerError;
 
         if (form.supplier_id) {
-          const { data: sup } = await supabase.from('suppliers').select('balance').eq('id', form.supplier_id).maybeSingle();
+          const { data: sup, error: supplierReadError } = await supabase.from('suppliers').select('balance').eq('id', form.supplier_id).maybeSingle();
+          if (supplierReadError) throw supplierReadError;
           if (sup) {
-            await supabase.from('suppliers').update({
+            const { error: supplierUpdateError } = await supabase.from('suppliers').update({
               balance: (sup.balance || 0) + subtotal,
               updated_at: new Date().toISOString(),
             }).eq('id', form.supplier_id);
+            if (supplierUpdateError) throw supplierUpdateError;
           }
         }
       }
@@ -535,6 +545,7 @@ export default function Purchase() {
     if (deliveryState !== 'Delivered') {
       throw new Error('Cannot mark as completed before stock is received into godown.');
     }
+    const previousEntryState = { status: entry.status, paid_amount: entry.paid_amount, outstanding_amount: entry.outstanding_amount };
     const { error: entryError } = await supabase.from('purchase_entries').update({ status: 'paid', paid_amount: entry.total_amount, outstanding_amount: 0 }).eq('id', entry.id);
     if (entryError) throw entryError;
     if (entry.supplier_id) {
@@ -542,7 +553,13 @@ export default function Purchase() {
       if (supplierReadError) throw supplierReadError;
       if (sup) {
         const { error: supplierError } = await supabase.from('suppliers').update({ balance: Math.max(0, (sup.balance || 0) - entry.total_amount) }).eq('id', entry.supplier_id);
-        if (supplierError) throw supplierError;
+        if (supplierError) {
+          // Best-effort compensation keeps the purchase status from claiming
+          // payment when the related supplier update failed.
+          const { error: rollbackError } = await supabase.from('purchase_entries').update(previousEntryState).eq('id', entry.id).eq('status', 'paid');
+          if (rollbackError) console.error('[Purchase] payment rollback failed', rollbackError);
+          throw supplierError;
+        }
       }
     }
     await loadData();
