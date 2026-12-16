@@ -1,0 +1,16 @@
+project_id = "gtyxjbpbsvzdqfiamnvh"
+
+[functions.admin-create-user]
+verify_jwt = false
+
+[functions.admin-set-password]
+verify_jwt = false
+
+[functions.reset-user-passwords]
+verify_jwt = false
+
+[functions.ai-credentials]
+verify_jwt = false
+
+[functions.blog-ai-assist]
+verify_jwt = false

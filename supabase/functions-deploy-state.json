@@ -1,0 +1,25 @@
+{
+  "projectId": "70254534",
+  "functions": {
+    "admin-create-user": {
+      "hasChanged": false,
+      "hash": "4f41d34b34aad51e1c5cc8e26ba3c4e5d4b26d02c453b9ca0be420485aa9faa1"
+    },
+    "admin-set-password": {
+      "hasChanged": false,
+      "hash": "dd738d7150513fa9bba8bdc384a20a6ceee16d9a9117347dbd16b26fd97716aa"
+    },
+    "ai-credentials": {
+      "hasChanged": false,
+      "hash": "6a69ca9d8428073273cefe47705789e92cce375d45715adb8d4255082276f713d41eab54540cc03f433e75644468cfc09a39aec86ab4766fcadd32fe35f1dca4"
+    },
+    "blog-ai-assist": {
+      "hasChanged": false,
+      "hash": "cba959206bacbabc646da76ccdd8af1bfd494ff773c77fe73ae0952d91d5f87fd41eab54540cc03f433e75644468cfc09a39aec86ab4766fcadd32fe35f1dca4"
+    },
+    "reset-user-passwords": {
+      "hasChanged": false,
+      "hash": "3998a519d78f2f44eebbd321b25607cdd9049f6343f20d2a0ec749af76872dad"
+    }
+  }
+}
