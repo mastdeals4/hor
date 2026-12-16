@@ -1,7 +1,7 @@
 import { getSessionWithRetry } from '../lib/supabase';
 import type { AiProviderId, CompanyAiProviderStatus } from '../lib/aiProvidersCatalog';
 
-async function callAiCredentialsEdge(payload: Record<string, unknown>) {
+async function callAiCredentialsEdge<T>(payload: Record<string, unknown>): Promise<T> {
   const session = await getSessionWithRetry();
   if (!session?.access_token) {
     throw new Error('Not authenticated. Please sign in again.');
@@ -11,16 +11,26 @@ async function callAiCredentialsEdge(payload: Record<string, unknown>) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
       Authorization: `Bearer ${session.access_token}`,
     },
     body: JSON.stringify(payload),
   });
 
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(json.error || 'AI credentials request failed.');
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    json = { error: text || res.statusText };
   }
-  return json;
+  if (!res.ok) {
+    throw new Error(
+      (typeof json.error === 'string' && json.error) ||
+        `AI credentials request failed (${res.status}).`
+    );
+  }
+  return json as T;
 }
 
 export async function listCompanyAiProviders(): Promise<{
@@ -87,7 +97,8 @@ export async function adminToggleCompanyAiProvider(
 export interface AiStaffPermissionRow {
   user_id: string;
   email: string;
-  full_name: string | null;
+  display_name: string | null;
+  username?: string | null;
   role: string;
   can_use_ai: boolean;
   granted_at: string | null;

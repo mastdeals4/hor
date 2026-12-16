@@ -18,8 +18,10 @@ import {
 import { AI_PROVIDERS_CATALOG } from '../aiProvidersCatalog';
 import {
   deleteCompanyAiCredential,
+  listStaffAiPermissions,
   saveCompanyAiCredential,
   setDefaultCompanyAiProvider,
+  setStaffAiPermission,
   testCompanyAiCredential,
   updateCompanyAiModel,
 } from '../../services/aiCredentialsService';
@@ -263,6 +265,44 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ providers: [] }), { status: 200 }));
     const deleted = await deleteCompanyAiCredential('groq');
     expect(deleted.providers).toHaveLength(0);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          permissions: [
+            {
+              user_id: 'u-1',
+              email: 'admin@houseofremedies.in',
+              display_name: 'Admin',
+              username: 'admin',
+              role: 'admin',
+              can_use_ai: true,
+              granted_at: null,
+              updated_at: null,
+            },
+            {
+              user_id: 'u-2',
+              email: 'nikhil@prachifulagar.app',
+              display_name: 'Nikhil',
+              username: 'nikhil',
+              role: 'staff',
+              can_use_ai: false,
+              granted_at: null,
+              updated_at: null,
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    const perms = await listStaffAiPermissions();
+    expect(perms.permissions).toHaveLength(2);
+    expect(perms.permissions[1].display_name).toBe('Nikhil');
+    expect(perms.permissions[1].can_use_ai).toBe(false);
+
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    const granted = await setStaffAiPermission('u-2', true);
+    expect(granted.success).toBe(true);
 
     fetchSpy.mockRestore();
   });

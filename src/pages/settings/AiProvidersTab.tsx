@@ -40,6 +40,8 @@ export default function AiProvidersTab() {
   const [staffPermissions, setStaffPermissions] = useState<AiStaffPermissionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [permLoading, setPermLoading] = useState(false);
+  const [permError, setPermError] = useState('');
 
   // Transient form state — cleared immediately after save
   const [editingKeyFor, setEditingKeyFor] = useState<AiProviderId | null>(null);
@@ -50,16 +52,12 @@ export default function AiProvidersTab() {
   const [deleteTarget, setDeleteTarget] = useState<AiProviderId | null>(null);
   const [busyUser, setBusyUser] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const loadProviders = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [providerRes, permRes] = await Promise.all([
-        listCompanyAiProviders(),
-        isAdmin ? listStaffAiPermissions() : Promise.resolve({ permissions: [] }),
-      ]);
+      const providerRes = await listCompanyAiProviders();
       setProviders(providerRes.providers);
-      setStaffPermissions(permRes.permissions);
       const nextModels: Partial<Record<AiProviderId, string>> = {};
       const nextAcks: Partial<Record<AiProviderId, boolean>> = {};
       providerRes.providers.forEach((p) => {
@@ -77,11 +75,32 @@ export default function AiProvidersTab() {
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const loadStaffPermissions = useCallback(async () => {
+    if (!isAdmin) {
+      setStaffPermissions([]);
+      setPermError('');
+      return;
+    }
+    setPermLoading(true);
+    setPermError('');
+    try {
+      const permRes = await listStaffAiPermissions();
+      setStaffPermissions(permRes.permissions);
+    } catch (err) {
+      setPermError(
+        err instanceof Error ? err.message : 'Unable to load staff AI permissions.'
+      );
+    } finally {
+      setPermLoading(false);
+    }
   }, [isAdmin]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadProviders();
+    void loadStaffPermissions();
+  }, [loadProviders, loadStaffPermissions]);
 
   const handleSave = async (p: CompanyAiProviderStatus) => {
     const pid = p.provider_id;
@@ -271,9 +290,18 @@ export default function AiProvidersTab() {
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 bg-error-50 border border-error-200 text-error-700 text-xs rounded-lg px-3 py-2.5">
-          <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{error}</span>
+        <div className="flex items-center justify-between gap-3 bg-error-50 border border-error-200 text-error-700 text-xs rounded-lg px-3 py-2.5">
+          <div className="flex items-start gap-2">
+            <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadProviders()}
+            className="btn-secondary text-[11px] px-2.5 py-1 shrink-0"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
         </div>
       )}
 
@@ -514,18 +542,44 @@ export default function AiProvidersTab() {
       {/* Staff AI Permissions (admin only) */}
       {isAdmin && (
         <div className="card space-y-3">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-primary-700" />
-            <h3 className="text-sm font-bold text-neutral-900">Staff AI Usage Permissions</h3>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-primary-700" />
+              <h3 className="text-sm font-bold text-neutral-900">Staff AI Usage Permissions</h3>
+            </div>
+            <button
+              type="button"
+              disabled={permLoading}
+              onClick={() => void loadStaffPermissions()}
+              className="btn-secondary text-[11px] px-2.5 py-1 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${permLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
           </div>
           <p className="text-xs text-neutral-600">
             Grant or revoke permission for individual staff members to use the shared company AI
             providers (including the Blog AI Assistant). Administrators always have access.
           </p>
-          {staffPermissions.length === 0 ? (
+          {permError ? (
+            <div className="flex items-center justify-between gap-3 bg-error-50 border border-error-200 text-error-700 text-xs rounded-lg px-3 py-2">
+              <div className="flex items-start gap-2">
+                <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{permError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadStaffPermissions()}
+                className="btn-secondary text-[11px] px-2.5 py-1 shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" /> Retry
+              </button>
+            </div>
+          ) : permLoading ? (
+            <p className="text-xs text-neutral-400 py-2">Loading staff permissions...</p>
+          ) : staffPermissions.length === 0 ? (
             <p className="text-xs text-neutral-500">
-              No staff members have been granted or denied AI usage yet. Saving a permission below
-              will list them here.
+              No staff members found in user profiles.
             </p>
           ) : (
             <div className="divide-y divide-neutral-100">
@@ -533,10 +587,10 @@ export default function AiProvidersTab() {
                 <div key={row.user_id} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-neutral-900 truncate">
-                      {row.full_name || row.email}
-                      {row.role === 'admin' && (
-                        <span className="badge bg-primary-100 text-primary-700 ml-1.5">Admin</span>
-                      )}
+                      {row.display_name || row.username || row.email}
+                      <span className="badge bg-neutral-100 text-neutral-600 ml-1.5">
+                        {row.role}
+                      </span>
                     </p>
                     <p className="text-[11px] text-neutral-500 truncate">{row.email}</p>
                   </div>

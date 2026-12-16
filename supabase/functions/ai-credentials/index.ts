@@ -189,19 +189,25 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await adminClient
         .from("user_profiles")
         .select(
-          "id, email, full_name, role, ai_staff_permissions(can_use_ai, granted_at, updated_at)"
+          "id, email, display_name, username, role, ai_staff_permissions(can_use_ai, granted_at, updated_at)"
         )
         .order("email", { ascending: true });
       if (error) throw error;
-      const permissions = (data || []).map((p) => ({
-        user_id: p.id,
-        email: p.email,
-        full_name: p.full_name,
-        role: p.role,
-        can_use_ai: p.role === "admin" ? true : Boolean(p.ai_staff_permissions?.[0]?.can_use_ai),
-        granted_at: p.ai_staff_permissions?.[0]?.granted_at ?? null,
-        updated_at: p.ai_staff_permissions?.[0]?.updated_at ?? null,
-      }));
+      const permissions = (data || []).map((p) => {
+        const perm = Array.isArray(p.ai_staff_permissions)
+          ? p.ai_staff_permissions[0]
+          : p.ai_staff_permissions;
+        return {
+          user_id: p.id,
+          email: p.email,
+          display_name: p.display_name || p.username || null,
+          username: p.username || null,
+          role: p.role,
+          can_use_ai: p.role === "admin" ? true : Boolean(perm?.can_use_ai),
+          granted_at: perm?.granted_at ?? null,
+          updated_at: perm?.updated_at ?? null,
+        };
+      });
       return jsonResponse({ permissions });
     }
 
@@ -455,9 +461,12 @@ Deno.serve(async (req: Request) => {
     if (err instanceof ProviderRequestError) {
       return jsonResponse({ error: err.message }, err.statusCode);
     }
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Unexpected error" },
-      500
-    );
+    const msg =
+      err instanceof Error
+        ? err.message
+        : err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string"
+          ? (err as { message: string }).message
+          : "Unexpected error";
+    return jsonResponse({ error: msg }, 500);
   }
 });
