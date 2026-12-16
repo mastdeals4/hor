@@ -1,5 +1,5 @@
 import { getSessionWithRetry } from '../lib/supabase';
-import type { AiProviderId, UserAiProviderStatus } from '../lib/aiProvidersCatalog';
+import type { AiProviderId, CompanyAiProviderStatus } from '../lib/aiProvidersCatalog';
 
 async function callAiCredentialsEdge(payload: Record<string, unknown>) {
   const session = await getSessionWithRetry();
@@ -23,64 +23,90 @@ async function callAiCredentialsEdge(payload: Record<string, unknown>) {
   return json;
 }
 
-export async function listMyAiProviders(): Promise<{
-  providers: UserAiProviderStatus[];
-  encryptionConfigured: boolean;
+export async function listCompanyAiProviders(): Promise<{
+  providers: CompanyAiProviderStatus[];
 }> {
   return callAiCredentialsEdge({ action: 'list' });
 }
 
-export async function saveMyAiCredential(params: {
+export async function saveCompanyAiCredential(params: {
   providerId: AiProviderId;
   model: string;
   apiKey: string;
   isDefault: boolean;
   billingAcknowledged: boolean;
 }): Promise<{
-  providers: UserAiProviderStatus[];
+  providers: CompanyAiProviderStatus[];
   testResult: { status: 'connected' | 'failed'; error: string | null };
 }> {
   return callAiCredentialsEdge({ action: 'save', ...params });
 }
 
-export async function testMyAiCredential(params: {
+export async function testCompanyAiCredential(params: {
   providerId: AiProviderId;
   model: string;
   apiKey?: string;
 }): Promise<{
   status: 'connected' | 'failed';
   error: string | null;
-  providers?: UserAiProviderStatus[];
+  providers?: CompanyAiProviderStatus[];
 }> {
   return callAiCredentialsEdge({ action: 'test', ...params });
 }
 
-export async function setDefaultAiProvider(
+export async function setDefaultCompanyAiProvider(
   providerId: AiProviderId
-): Promise<{ providers: UserAiProviderStatus[] }> {
+): Promise<{ providers: CompanyAiProviderStatus[] }> {
   return callAiCredentialsEdge({ action: 'set_default', providerId });
 }
 
-export async function updateMyAiModel(
+export async function updateCompanyAiModel(
   providerId: AiProviderId,
   model: string
-): Promise<{ providers: UserAiProviderStatus[] }> {
+): Promise<{ providers: CompanyAiProviderStatus[] }> {
   return callAiCredentialsEdge({ action: 'update_model', providerId, model });
 }
 
-export async function deleteMyAiCredential(
+export async function deleteCompanyAiCredential(
   providerId: AiProviderId
-): Promise<{ providers: UserAiProviderStatus[] }> {
+): Promise<{ providers: CompanyAiProviderStatus[] }> {
   return callAiCredentialsEdge({ action: 'delete', providerId });
 }
 
-export async function adminToggleAiProvider(
+export async function adminToggleCompanyAiProvider(
   providerId: AiProviderId,
   isEnabled: boolean
-): Promise<{ providers: UserAiProviderStatus[] }> {
+): Promise<{ providers: CompanyAiProviderStatus[] }> {
   return callAiCredentialsEdge({
     action: 'admin_toggle_provider',
     providerId,
     isEnabled,
+  });
+}
+
+export interface AiStaffPermissionRow {
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  role: string;
+  can_use_ai: boolean;
+  granted_at: string | null;
+  updated_at: string | null;
+}
+
+export async function listStaffAiPermissions(): Promise<{
+  permissions: AiStaffPermissionRow[];
+}> {
+  return callAiCredentialsEdge({ action: 'list_staff_permissions' });
+}
+
+export async function setStaffAiPermission(
+  userId: string,
+  canUseAi: boolean
+): Promise<{ success: boolean }> {
+  return callAiCredentialsEdge({
+    action: 'set_staff_permission',
+    userId,
+    canUseAi,
   });
 }

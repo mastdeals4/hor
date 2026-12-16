@@ -111,7 +111,7 @@ export const AI_PROVIDERS_CATALOG: Record<AiProviderId, AiProviderCatalogItem> =
   },
 };
 
-export interface UserAiProviderStatus {
+export interface CompanyAiProviderStatus {
   provider_id: AiProviderId;
   display_name: string;
   is_enabled: boolean;

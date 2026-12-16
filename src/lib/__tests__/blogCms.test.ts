@@ -17,11 +17,11 @@ import {
 } from '../../services/blogService';
 import { AI_PROVIDERS_CATALOG } from '../aiProvidersCatalog';
 import {
-  deleteMyAiCredential,
-  saveMyAiCredential,
-  setDefaultAiProvider,
-  testMyAiCredential,
-  updateMyAiModel,
+  deleteCompanyAiCredential,
+  saveCompanyAiCredential,
+  setDefaultCompanyAiProvider,
+  testCompanyAiCredential,
+  updateCompanyAiModel,
 } from '../../services/aiCredentialsService';
 
 vi.mock('../supabase', () => ({
@@ -152,7 +152,7 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
     expect(refs.has('blog/house-of-remedies/123/inline.png')).toBe(true);
   });
 
-  it('reports BYOK AI status and handles 429 rate limits and 503 unconfigured key', async () => {
+  it('reports shared company AI status and handles 429 rate limits and 503 unconfigured key', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     fetchSpy.mockResolvedValueOnce(
@@ -189,7 +189,7 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          error: 'No personal AI API key configured. Go to Settings → AI Providers to add your own key.',
+          error: 'No shared company AI key is configured yet. An administrator can add one in Settings → AI Providers.',
         }),
         { status: 503 }
       )
@@ -201,7 +201,7 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
     fetchSpy.mockRestore();
   });
 
-  it('supports all 6 official providers and BYOK credential lifecycle without storing plaintext in browser storage', async () => {
+  it('supports all 6 official providers and company credential lifecycle without storing plaintext in browser storage', async () => {
     expect(Object.keys(AI_PROVIDERS_CATALOG)).toEqual([
       'groq',
       'gemini',
@@ -236,7 +236,7 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
         { status: 200 }
       )
     );
-    const saved = await saveMyAiCredential({
+    const saved = await saveCompanyAiCredential({
       providerId: 'groq',
       model: 'openai/gpt-oss-120b',
       apiKey: 'gsk_secret_key_9999',
@@ -251,17 +251,17 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(JSON.stringify({ status: 'failed', error: 'Invalid API key' }), { status: 200 })
     );
-    const testRes = await testMyAiCredential({ providerId: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-bad' });
+    const testRes = await testCompanyAiCredential({ providerId: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-bad' });
     expect(testRes.status).toBe('failed');
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ providers: mockProviders }), { status: 200 }));
-    await setDefaultAiProvider('groq');
+    await setDefaultCompanyAiProvider('groq');
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ providers: mockProviders }), { status: 200 }));
-    await updateMyAiModel('groq', 'openai/gpt-oss-20b');
+    await updateCompanyAiModel('groq', 'openai/gpt-oss-20b');
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ providers: [] }), { status: 200 }));
-    const deleted = await deleteMyAiCredential('groq');
+    const deleted = await deleteCompanyAiCredential('groq');
     expect(deleted.providers).toHaveLength(0);
 
     fetchSpy.mockRestore();

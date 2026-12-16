@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Sparkles, AlertCircle, CheckCircle, Info, ShieldAlert } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { fetchBlogAiStatus, requestBlogAiAssist } from '../../services/blogService';
-import { listMyAiProviders } from '../../services/aiCredentialsService';
-import type { UserAiProviderStatus } from '../../lib/aiProvidersCatalog';
+import { listCompanyAiProviders } from '../../services/aiCredentialsService';
+import type { CompanyAiProviderStatus } from '../../lib/aiProvidersCatalog';
 import type {
   BlogAiOperation,
   BlogAiStatus,
@@ -70,7 +70,7 @@ export default function BlogAiAssistModal({
   const [tone, setTone] = useState('Warm, authoritative, practical');
 
   const [status, setStatus] = useState<BlogAiStatus | null>(null);
-  const [configuredProviders, setConfiguredProviders] = useState<UserAiProviderStatus[]>([]);
+  const [configuredProviders, setConfiguredProviders] = useState<CompanyAiProviderStatus[]>([]);
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -92,7 +92,7 @@ export default function BlogAiAssistModal({
         if (s.providerId) setSelectedProviderId(s.providerId);
       })
       .catch(() => {});
-    listMyAiProviders()
+    listCompanyAiProviders()
       .then((res) => {
         const active = res.providers.filter((p) => p.configured && p.is_enabled);
         setConfiguredProviders(active);
@@ -207,7 +207,7 @@ export default function BlogAiAssistModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="AI Writing Assistant (Personal BYOK)"
+      title="AI Writing Assistant (Shared Company AI)"
       subtitle={`Drafting for ${site?.name || 'Selected Website'} — Always requires your approval, never auto-publishes`}
       size="xl"
       footer={
@@ -281,7 +281,7 @@ export default function BlogAiAssistModal({
           {status ? (
             status.configured && status.available ? (
               <span className="badge bg-success-100 text-success-700">
-                Ready (Your Personal Key)
+                Ready (Company AI)
               </span>
             ) : status.configured && !status.available ? (
               <span className="badge bg-warning-100 text-warning-800">
@@ -301,9 +301,9 @@ export default function BlogAiAssistModal({
           <div className="flex items-start gap-2 bg-blue-50 border border-blue-200 text-blue-800 text-xs rounded-lg px-3 py-2">
             <Info className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              No personal AI API key configured yet. Go to <strong>Settings → AI Providers</strong>{' '}
-              to add your own key (<strong>Groq</strong> offers a free tier). Manual writing, SEO
-              analysis, preview, and publishing work normally without AI.
+              No shared company AI key is configured yet. An administrator can add one in{' '}
+              <strong>Settings → AI Providers</strong> (<strong>Groq</strong> offers a free tier).
+              Manual writing, SEO analysis, preview, and publishing work normally without AI.
             </span>
           </div>
         )}

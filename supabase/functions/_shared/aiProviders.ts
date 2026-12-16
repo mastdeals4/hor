@@ -93,67 +93,6 @@ export function isValidModelForProvider(providerId: AiProviderId, modelId: strin
 }
 
 // ─────────────────────────────────────────────────────
-// AES-256-GCM Credential Encryption (Web Crypto)
-// ─────────────────────────────────────────────────────
-async function deriveAesKey(secret: string): Promise<CryptoKey> {
-  const enc = new TextEncoder().encode(secret);
-  const hash = await crypto.subtle.digest("SHA-256", enc);
-  return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
-  }
-  return btoa(bin);
-}
-
-function fromBase64(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-export async function encryptApiKey(
-  plaintextKey: string,
-  encryptionSecret: string
-): Promise<{ encrypted_api_key: string; encryption_iv: string; key_last4: string }> {
-  if (!encryptionSecret || encryptionSecret.trim().length < 16) {
-    throw new Error("AI_CREDENTIALS_ENCRYPTION_KEY is missing or too short on the server.");
-  }
-  const key = await deriveAesKey(encryptionSecret);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(plaintextKey.trim());
-  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
-  const trimmed = plaintextKey.trim();
-  const key_last4 = trimmed.slice(-4);
-  return {
-    encrypted_api_key: toBase64(new Uint8Array(cipherBuf)),
-    encryption_iv: toBase64(iv),
-    key_last4,
-  };
-}
-
-export async function decryptApiKey(
-  encrypted_api_key: string,
-  encryption_iv: string,
-  encryptionSecret: string
-): Promise<string> {
-  if (!encryptionSecret || encryptionSecret.trim().length < 16) {
-    throw new Error("AI_CREDENTIALS_ENCRYPTION_KEY is not configured on the server.");
-  }
-  const key = await deriveAesKey(encryptionSecret);
-  const iv = fromBase64(encryption_iv);
-  const cipher = fromBase64(encrypted_api_key);
-  const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
-  return new TextDecoder().decode(plainBuf);
-}
-
-// ─────────────────────────────────────────────────────
 // Standardized Provider Adapter Interface
 // ─────────────────────────────────────────────────────
 export interface AiTokenUsage {

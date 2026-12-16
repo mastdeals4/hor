@@ -4,12 +4,12 @@ import {
   ExternalLink,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
   Star,
   Trash2,
   RefreshCw,
   Shield,
   Info,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../components/ui/Toast';
@@ -17,24 +17,27 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import {
   AI_PROVIDERS_CATALOG,
   type AiProviderId,
-  type UserAiProviderStatus,
+  type CompanyAiProviderStatus,
 } from '../../lib/aiProvidersCatalog';
 import {
-  adminToggleAiProvider,
-  deleteMyAiCredential,
-  listMyAiProviders,
-  saveMyAiCredential,
-  setDefaultAiProvider,
-  testMyAiCredential,
-  updateMyAiModel,
+  adminToggleCompanyAiProvider,
+  deleteCompanyAiCredential,
+  listCompanyAiProviders,
+  listStaffAiPermissions,
+  saveCompanyAiCredential,
+  setDefaultCompanyAiProvider,
+  setStaffAiPermission,
+  testCompanyAiCredential,
+  updateCompanyAiModel,
+  type AiStaffPermissionRow,
 } from '../../services/aiCredentialsService';
 
 export default function AiProvidersTab() {
   const { isAdmin } = useAuth();
   const toast = useToast();
 
-  const [providers, setProviders] = useState<UserAiProviderStatus[]>([]);
-  const [encryptionConfigured, setEncryptionConfigured] = useState(true);
+  const [providers, setProviders] = useState<CompanyAiProviderStatus[]>([]);
+  const [staffPermissions, setStaffPermissions] = useState<AiStaffPermissionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -45,17 +48,21 @@ export default function AiProvidersTab() {
   const [ackDrafts, setAckDrafts] = useState<Partial<Record<AiProviderId, boolean>>>({});
   const [busyProvider, setBusyProvider] = useState<AiProviderId | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AiProviderId | null>(null);
+  const [busyUser, setBusyUser] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await listMyAiProviders();
-      setProviders(res.providers);
-      setEncryptionConfigured(res.encryptionConfigured);
+      const [providerRes, permRes] = await Promise.all([
+        listCompanyAiProviders(),
+        isAdmin ? listStaffAiPermissions() : Promise.resolve({ permissions: [] }),
+      ]);
+      setProviders(providerRes.providers);
+      setStaffPermissions(permRes.permissions);
       const nextModels: Partial<Record<AiProviderId, string>> = {};
       const nextAcks: Partial<Record<AiProviderId, boolean>> = {};
-      res.providers.forEach((p) => {
+      providerRes.providers.forEach((p) => {
         nextModels[p.provider_id] = p.selected_model;
         nextAcks[p.provider_id] = p.billing_acknowledged;
       });
@@ -70,17 +77,17 @@ export default function AiProvidersTab() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const handleSave = async (p: UserAiProviderStatus) => {
+  const handleSave = async (p: CompanyAiProviderStatus) => {
     const pid = p.provider_id;
     const rawKey = (keyDrafts[pid] || '').trim();
     if (!rawKey) {
-      toast.error('Please enter your API key.');
+      toast.error('Please enter the company API key.');
       return;
     }
     const ack = Boolean(ackDrafts[pid]);
@@ -91,7 +98,7 @@ export default function AiProvidersTab() {
 
     setBusyProvider(pid);
     try {
-      const res = await saveMyAiCredential({
+      const res = await saveCompanyAiCredential({
         providerId: pid,
         model: modelDrafts[pid] || AI_PROVIDERS_CATALOG[pid].defaultModel,
         apiKey: rawKey,
@@ -107,7 +114,7 @@ export default function AiProvidersTab() {
       setEditingKeyFor(null);
       setProviders(res.providers);
       if (res.testResult.status === 'connected') {
-        toast.success(`${p.display_name} key encrypted, saved, and connected.`);
+        toast.success(`${p.display_name} key stored securely and connected.`);
       } else {
         toast.warning(
           `${p.display_name} key saved, but connection test failed: ${res.testResult.error || 'Check key'}`
@@ -120,7 +127,7 @@ export default function AiProvidersTab() {
     }
   };
 
-  const handleTest = async (p: UserAiProviderStatus) => {
+  const handleTest = async (p: CompanyAiProviderStatus) => {
     const pid = p.provider_id;
     const rawKey = (keyDrafts[pid] || '').trim();
     if (!rawKey && !p.configured) {
@@ -129,7 +136,7 @@ export default function AiProvidersTab() {
     }
     setBusyProvider(pid);
     try {
-      const res = await testMyAiCredential({
+      const res = await testCompanyAiCredential({
         providerId: pid,
         model: modelDrafts[pid] || p.selected_model,
         apiKey: rawKey || undefined,
@@ -147,15 +154,15 @@ export default function AiProvidersTab() {
     }
   };
 
-  const handleModelChange = async (p: UserAiProviderStatus, nextModel: string) => {
+  const handleModelChange = async (p: CompanyAiProviderStatus, nextModel: string) => {
     const pid = p.provider_id;
     setModelDrafts((prev) => ({ ...prev, [pid]: nextModel }));
     if (!p.configured) return;
     setBusyProvider(pid);
     try {
-      const res = await updateMyAiModel(pid, nextModel);
+      const res = await updateCompanyAiModel(pid, nextModel);
       setProviders(res.providers);
-      toast.success(`Default model for ${p.display_name} updated.`);
+      toast.success(`Model for ${p.display_name} updated.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update model');
     } finally {
@@ -166,9 +173,9 @@ export default function AiProvidersTab() {
   const handleSetDefault = async (pid: AiProviderId) => {
     setBusyProvider(pid);
     try {
-      const res = await setDefaultAiProvider(pid);
+      const res = await setDefaultCompanyAiProvider(pid);
       setProviders(res.providers);
-      toast.success(`${AI_PROVIDERS_CATALOG[pid].name} set as your default AI provider.`);
+      toast.success(`${AI_PROVIDERS_CATALOG[pid].name} set as the company default AI provider.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to set default provider');
     } finally {
@@ -181,7 +188,7 @@ export default function AiProvidersTab() {
     const pid = deleteTarget;
     setBusyProvider(pid);
     try {
-      const res = await deleteMyAiCredential(pid);
+      const res = await deleteCompanyAiCredential(pid);
       setProviders(res.providers);
       setKeyDrafts((prev) => {
         const copy = { ...prev };
@@ -198,18 +205,33 @@ export default function AiProvidersTab() {
     }
   };
 
-  const handleAdminToggle = async (p: UserAiProviderStatus) => {
+  const handleAdminToggle = async (p: CompanyAiProviderStatus) => {
     setBusyProvider(p.provider_id);
     try {
-      const res = await adminToggleAiProvider(p.provider_id, !p.is_enabled);
+      const res = await adminToggleCompanyAiProvider(p.provider_id, !p.is_enabled);
       setProviders(res.providers);
       toast.success(
-        `${p.display_name} ${!p.is_enabled ? 'enabled' : 'disabled'} globally.`
+        `${p.display_name} ${!p.is_enabled ? 'enabled' : 'disabled'} for the company.`
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update provider');
     } finally {
       setBusyProvider(null);
+    }
+  };
+
+  const handleToggleStaffPermission = async (row: AiStaffPermissionRow) => {
+    setBusyUser(row.user_id);
+    try {
+      await setStaffAiPermission(row.user_id, !row.can_use_ai);
+      setStaffPermissions((prev) =>
+        prev.map((r) => (r.user_id === row.user_id ? { ...r, can_use_ai: !row.can_use_ai } : r))
+      );
+      toast.success(`AI usage ${!row.can_use_ai ? 'granted to' : 'revoked from'} ${row.email}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update permission');
+    } finally {
+      setBusyUser(null);
     }
   };
 
@@ -223,40 +245,30 @@ export default function AiProvidersTab() {
 
   return (
     <div className="p-6 max-w-5xl space-y-4">
-      {/* Security & BYOK Billing Notice */}
+      {/* Security & Billing Notice */}
       <div className="card bg-primary-50/40 border-primary-100 space-y-2">
         <div className="flex items-start gap-2.5">
           <Shield className="w-4 h-4 text-primary-700 shrink-0 mt-0.5" />
           <div className="text-xs text-neutral-700 space-y-1">
             <p className="font-semibold text-neutral-900">
-              Personal API Keys (Bring Your Own Key — AES-256-GCM Encrypted)
+              Shared Company AI Credentials (Encrypted with Supabase Vault)
             </p>
             <p className="text-neutral-600">
-              Your API keys are encrypted server-side and scoped strictly to your own user
-              account. Administrators and other users cannot view or use your personal API
-              keys. <strong>Groq</strong> is recommended as an initial free-tier option.
+              {isAdmin
+                ? 'Company API keys are stored in the encrypted Vault and are never visible to anyone after saving — not even administrators. Only you can configure, test, replace, or remove them.'
+                : 'AI is provided through shared company credentials managed by administrators. You never need to enter or remember an API key.'}{' '}
+              <strong>Groq</strong> is the recommended free option.
             </p>
             <p className="text-[11px] text-neutral-500 flex items-start gap-1 pt-0.5">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary-600" />
-              Some providers offer free quotas while others charge per token. Each user&apos;s
-              API usage is billed directly by that provider to their own account; HOR App never
-              charges for external AI usage and never switches providers or free-to-paid models
-              automatically.
+              Some providers offer free quotas while others charge per token. The company&apos;s
+              AI usage is billed directly by each provider to the company&apos;s own provider
+              account; HOR App never charges for external AI usage and never switches providers
+              or free-to-paid models automatically.
             </p>
           </div>
         </div>
       </div>
-
-      {!encryptionConfigured && (
-        <div className="flex items-start gap-2 bg-warning-50 border border-warning-200 text-warning-800 text-xs rounded-lg px-3 py-2.5">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            Server secret <code>AI_CREDENTIALS_ENCRYPTION_KEY</code> is not configured in
-            Supabase Edge Function Secrets yet. Saving keys will remain disabled until an
-            administrator sets it.
-          </span>
-        </div>
-      )}
 
       {error && (
         <div className="flex items-start gap-2 bg-error-50 border border-error-200 text-error-700 text-xs rounded-lg px-3 py-2.5">
@@ -269,7 +281,7 @@ export default function AiProvidersTab() {
         {providers.map((p) => {
           const catalog = AI_PROVIDERS_CATALOG[p.provider_id];
           if (!catalog) return null;
-          const isEditingKey = editingKeyFor === p.provider_id || !p.configured;
+          const isEditingKey = isAdmin && (editingKeyFor === p.provider_id || !p.configured);
           const isBusy = busyProvider === p.provider_id;
 
           return (
@@ -296,14 +308,16 @@ export default function AiProvidersTab() {
                         </span>
                       )}
                     </div>
-                    <a
-                      href={catalog.docsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-primary-700 hover:underline mt-0.5"
-                    >
-                      Get API Key <ExternalLink className="w-3 h-3" />
-                    </a>
+                    {isAdmin && (
+                      <a
+                        href={catalog.docsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-primary-700 hover:underline mt-0.5"
+                      >
+                        Get API Key <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
 
                   {/* Status & Admin Toggle */}
@@ -331,20 +345,20 @@ export default function AiProvidersTab() {
                         onClick={() => void handleAdminToggle(p)}
                         className="text-[10px] text-neutral-500 hover:text-neutral-800 underline"
                       >
-                        {p.is_enabled ? 'Disable globally' : 'Enable globally'}
+                        {p.is_enabled ? 'Disable for company' : 'Enable for company'}
                       </button>
                     )}
                   </div>
                 </div>
 
-                <p className="text-[11px] text-neutral-500">{catalog.keyInstructions}</p>
+                {isAdmin && <p className="text-[11px] text-neutral-500">{catalog.keyInstructions}</p>}
 
-                {/* Model Selector */}
+                {/* Model Selector (admin-managed; visible to all for transparency) */}
                 <div>
                   <label className="label">Model</label>
                   <select
                     className="input"
-                    disabled={!p.is_enabled || isBusy}
+                    disabled={!isAdmin || !p.is_enabled || isBusy}
                     value={modelDrafts[p.provider_id] || catalog.defaultModel}
                     onChange={(e) => void handleModelChange(p, e.target.value)}
                   >
@@ -356,73 +370,82 @@ export default function AiProvidersTab() {
                   </select>
                 </div>
 
-                {/* API Key Input or Masked Display */}
-                {p.configured && !isEditingKey ? (
-                  <div className="flex items-center justify-between bg-neutral-50 border border-neutral-200 rounded-lg px-3 py-2">
-                    <div className="flex items-center gap-2 text-xs text-neutral-700">
-                      <KeyRound className="w-3.5 h-3.5 text-neutral-400" />
-                      <span className="font-mono">••••••••{p.key_last4 || '****'}</span>
+                {/* Admin-only API Key Input or Masked Display */}
+                {isAdmin ? (
+                  p.configured && !isEditingKey ? (
+                    <div className="flex items-center justify-between bg-neutral-50 border border-neutral-200 rounded-lg px-3 py-2">
+                      <div className="flex items-center gap-2 text-xs text-neutral-700">
+                        <KeyRound className="w-3.5 h-3.5 text-neutral-400" />
+                        <span className="font-mono">••••••••{p.key_last4 || '****'}</span>
+                        <span className="text-[10px] text-neutral-400">(in Vault)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!p.is_enabled || isBusy}
+                          onClick={() => setEditingKeyFor(p.provider_id)}
+                          className="text-[11px] font-medium text-primary-700 hover:underline"
+                        >
+                          Replace key
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setDeleteTarget(p.provider_id)}
+                          className="text-neutral-400 hover:text-error-600"
+                          title="Remove key"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={!p.is_enabled || isBusy}
-                        onClick={() => setEditingKeyFor(p.provider_id)}
-                        className="text-[11px] font-medium text-primary-700 hover:underline"
-                      >
-                        Change key
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setDeleteTarget(p.provider_id)}
-                        className="text-neutral-400 hover:text-error-600"
-                        title="Remove key"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                  ) : (
+                    isAdmin && (
+                      <div className="space-y-2">
+                        <label className="label">
+                          {p.configured ? 'New API Key (replaces saved key)' : 'Company API Key'}
+                        </label>
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          disabled={!p.is_enabled || isBusy}
+                          value={keyDrafts[p.provider_id] || ''}
+                          onChange={(e) =>
+                            setKeyDrafts((prev) => ({
+                              ...prev,
+                              [p.provider_id]: e.target.value,
+                            }))
+                          }
+                          placeholder={`Paste the ${p.display_name} API key...`}
+                          className="input font-mono"
+                        />
+                        {p.configured && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingKeyFor(null);
+                              setKeyDrafts((prev) => {
+                                const copy = { ...prev };
+                                delete copy[p.provider_id];
+                                return copy;
+                              });
+                            }}
+                            className="text-[11px] text-neutral-500 hover:underline"
+                          >
+                            Cancel key change
+                          </button>
+                        )}
+                      </div>
+                    )
+                  )
                 ) : (
-                  <div className="space-y-2">
-                    <label className="label">
-                      {p.configured ? 'New API Key (replaces saved key)' : 'Personal API Key'}
-                    </label>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      disabled={!p.is_enabled || isBusy}
-                      value={keyDrafts[p.provider_id] || ''}
-                      onChange={(e) =>
-                        setKeyDrafts((prev) => ({
-                          ...prev,
-                          [p.provider_id]: e.target.value,
-                        }))
-                      }
-                      placeholder={`Paste your ${p.display_name} API key...`}
-                      className="input font-mono"
-                    />
-                    {p.configured && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingKeyFor(null);
-                          setKeyDrafts((prev) => {
-                            const copy = { ...prev };
-                            delete copy[p.provider_id];
-                            return copy;
-                          });
-                        }}
-                        className="text-[11px] text-neutral-500 hover:underline"
-                      >
-                        Cancel key change
-                      </button>
-                    )}
-                  </div>
+                  <p className="text-[11px] text-neutral-500 bg-neutral-50 border border-neutral-200 rounded-lg px-3 py-2">
+                    Managed by administrators — no key entry needed.
+                  </p>
                 )}
 
                 {/* Billing Warning Acknowledgement */}
-                {p.requires_billing_warning && isEditingKey && (
+                {isAdmin && p.requires_billing_warning && isEditingKey && (
                   <label className="flex items-start gap-2 bg-warning-50/70 border border-warning-200 rounded-lg p-2.5 text-[11px] text-warning-900 cursor-pointer">
                     <input
                       type="checkbox"
@@ -447,52 +470,107 @@ export default function AiProvidersTab() {
               </div>
 
               {/* Footer Actions */}
-              <div className="pt-2 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!p.is_enabled || isBusy}
-                    onClick={() => void handleTest(p)}
-                    className="btn-secondary text-xs disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin' : ''}`} />
-                    Test Connection
-                  </button>
-                  {isEditingKey && (
+              {isAdmin && (
+                <div className="pt-2 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={!p.is_enabled || !encryptionConfigured || isBusy}
-                      onClick={() => void handleSave(p)}
-                      className="btn-primary text-xs disabled:opacity-50"
+                      disabled={!p.is_enabled || isBusy}
+                      onClick={() => void handleTest(p)}
+                      className="btn-secondary text-xs disabled:opacity-50"
                     >
-                      Save Key
+                      <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin' : ''}`} />
+                      Test Connection
+                    </button>
+                    {isEditingKey && (
+                      <button
+                        type="button"
+                        disabled={!p.is_enabled || isBusy}
+                        onClick={() => void handleSave(p)}
+                        className="btn-primary text-xs disabled:opacity-50"
+                      >
+                        Save Key
+                      </button>
+                    )}
+                  </div>
+
+                  {p.configured && !p.is_default && p.is_enabled && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSetDefault(p.provider_id)}
+                      className="text-[11px] font-medium text-primary-700 hover:underline"
+                    >
+                      Set as Company Default
                     </button>
                   )}
                 </div>
-
-                {p.configured && !p.is_default && p.is_enabled && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handleSetDefault(p.provider_id)}
-                    className="text-[11px] font-medium text-primary-700 hover:underline"
-                  >
-                    Set as Default
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           );
         })}
       </div>
+
+      {/* Staff AI Permissions (admin only) */}
+      {isAdmin && (
+        <div className="card space-y-3">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-primary-700" />
+            <h3 className="text-sm font-bold text-neutral-900">Staff AI Usage Permissions</h3>
+          </div>
+          <p className="text-xs text-neutral-600">
+            Grant or revoke permission for individual staff members to use the shared company AI
+            providers (including the Blog AI Assistant). Administrators always have access.
+          </p>
+          {staffPermissions.length === 0 ? (
+            <p className="text-xs text-neutral-500">
+              No staff members have been granted or denied AI usage yet. Saving a permission below
+              will list them here.
+            </p>
+          ) : (
+            <div className="divide-y divide-neutral-100">
+              {staffPermissions.map((row) => (
+                <div key={row.user_id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-neutral-900 truncate">
+                      {row.full_name || row.email}
+                      {row.role === 'admin' && (
+                        <span className="badge bg-primary-100 text-primary-700 ml-1.5">Admin</span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 truncate">{row.email}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`text-[11px] font-medium ${
+                        row.can_use_ai ? 'text-success-700' : 'text-neutral-400'
+                      }`}
+                    >
+                      {row.can_use_ai ? 'AI enabled' : 'AI disabled'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busyUser === row.user_id || row.role === 'admin'}
+                      onClick={() => void handleToggleStaffPermission(row)}
+                      className="btn-secondary text-[11px] px-2.5 py-1 disabled:opacity-50"
+                    >
+                      {row.can_use_ai ? 'Revoke' : 'Grant'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDelete()}
         title="Remove API Key"
-        message={`Remove your saved ${deleteTarget ? AI_PROVIDERS_CATALOG[deleteTarget].name : ''} API key?`}
-        warning="AI features using this provider will stop until you save a new key."
+        message={`Remove the saved ${deleteTarget ? AI_PROVIDERS_CATALOG[deleteTarget].name : ''} company API key?`}
+        warning="AI features using this provider will stop until a new key is saved."
         confirmLabel="Remove Key"
         variant="danger"
       />

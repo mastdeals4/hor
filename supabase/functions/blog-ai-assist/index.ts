@@ -1,9 +1,8 @@
-// HOR App blog AI assist edge function
+// HOR App blog AI assist edge function (shared company credential from Vault)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   AI_PROVIDER_REGISTRY,
-  decryptApiKey,
   isValidProviderId,
   ProviderRequestError,
   runProviderCompletion,
@@ -217,6 +216,47 @@ function parseJsonResponseText(raw: string): Record<string, unknown> {
   return JSON.parse(stripped);
 }
 
+// Resolve the shared company credential: chosen provider, else the company
+// default. Returns non-secret metadata plus the decrypted key (server-side only).
+async function resolveCompanyCredential(
+  adminClient: ReturnType<typeof createClient>,
+  requestedProviderId?: string
+): Promise<
+  | { error: string; status: number }
+  | { cred: { provider_id: AiProviderId; selected_model: string; connection_status: string }; apiKey: string }
+> {
+  const query = adminClient
+    .from("company_ai_credentials")
+    .select("provider_id, selected_model, connection_status, vault_secret_id");
+  const { data: creds, error } = await (requestedProviderId
+    ? query.eq("provider_id", requestedProviderId)
+    : query.eq("is_default", true));
+  if (error) throw error;
+
+  const cred = (creds || [])[0] || null;
+  if (!cred || !cred.vault_secret_id || !isValidProviderId(cred.provider_id)) {
+    return {
+      error:
+        "No shared company AI key is configured yet. An administrator can add one in Settings → AI Providers (Groq offers a free tier).",
+      status: 503,
+    };
+  }
+
+  const { data: secret, error: secretErr } = await adminClient
+    .schema("vault")
+    .from("decrypted_secrets")
+    .select("decrypted_secret")
+    .eq("id", cred.vault_secret_id)
+    .maybeSingle();
+  if (secretErr) throw secretErr;
+  const apiKey = (secret?.decrypted_secret as string | undefined) || null;
+  if (!apiKey) {
+    return { error: "Stored company API key could not be read from Vault.", status: 500 };
+  }
+
+  return { cred: { provider_id: cred.provider_id, selected_model: cred.selected_model, connection_status: cred.connection_status }, apiKey };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 200, headers: corsHeaders });
@@ -229,7 +269,6 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const encryptionSecret = Deno.env.get("AI_CREDENTIALS_ENCRYPTION_KEY") || "";
 
     const callerClient = createClient(supabaseUrl, anonKey, {
       global: { headers: { Authorization: authHeader } },
@@ -238,6 +277,7 @@ Deno.serve(async (req: Request) => {
     const { data: { user }, error: authErr } = await callerClient.auth.getUser();
     if (authErr || !user) return jsonResponse({ error: "Not authenticated" }, 401);
 
+    // Blog CMS permission check (unchanged)
     const { data: canCreate } = await callerClient.rpc("has_blog_permission", { p_perm: "create_articles" });
     const { data: canEditOwn } = await callerClient.rpc("has_blog_permission", { p_perm: "edit_own_articles" });
     const { data: canEditAll } = await callerClient.rpc("has_blog_permission", { p_perm: "edit_all_articles" });
@@ -246,27 +286,25 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Not authorized for blog AI assistance" }, 403);
     }
 
+    // Company AI usage permission check (admin or explicitly granted staff)
+    const { data: canUseAi, error: permErr } = await callerClient.rpc("can_use_company_ai", {
+      p_user_id: user.id,
+    });
+    if (permErr) throw permErr;
+    if (!canUseAi) {
+      return jsonResponse(
+        { error: "AI usage has not been enabled for your account. Ask an administrator." },
+        403
+      );
+    }
+
     const adminClient = createClient(supabaseUrl, serviceKey);
     const body = (await req.json()) as AiAssistRequest;
     const operation: AiOperation = body.operation || "generate_article";
 
-    // Resolve the current user's personal BYOK credential (never another user's!)
-    const credQuery = adminClient
-      .from("user_ai_credentials")
-      .select("provider_id, selected_model, is_default, encrypted_api_key, encryption_iv, connection_status")
-      .eq("user_id", user.id);
-
-    const { data: userCreds, error: credErr } = await credQuery;
-    if (credErr) throw credErr;
-
-    const chosenCred =
-      (body.providerId && (userCreds || []).find((c) => c.provider_id === body.providerId)) ||
-      (userCreds || []).find((c) => c.is_default) ||
-      (userCreds || [])[0] ||
-      null;
-
     if (operation === "status") {
-      if (!chosenCred || !isValidProviderId(chosenCred.provider_id)) {
+      const resolved = await resolveCompanyCredential(adminClient, body.providerId);
+      if ("error" in resolved) {
         return jsonResponse({
           configured: false,
           available: false,
@@ -276,48 +314,22 @@ Deno.serve(async (req: Request) => {
           recommendedFreeProvider: "groq",
         });
       }
-
       const { data: setting } = await adminClient
         .from("ai_provider_settings")
         .select("display_name, is_enabled")
-        .eq("provider_id", chosenCred.provider_id)
+        .eq("provider_id", resolved.cred.provider_id)
         .maybeSingle();
 
       return jsonResponse({
         configured: true,
         available: Boolean(setting?.is_enabled),
-        providerId: chosenCred.provider_id,
-        providerName: setting?.display_name || AI_PROVIDER_REGISTRY[chosenCred.provider_id].name,
-        selectedModel: chosenCred.selected_model,
-        connectionStatus: chosenCred.connection_status,
+        providerId: resolved.cred.provider_id,
+        providerName:
+          setting?.display_name || AI_PROVIDER_REGISTRY[resolved.cred.provider_id].name,
+        selectedModel: resolved.cred.selected_model,
+        connectionStatus: resolved.cred.connection_status,
         recommendedFreeProvider: "groq",
       });
-    }
-
-    if (!chosenCred || !isValidProviderId(chosenCred.provider_id)) {
-      return jsonResponse(
-        {
-          error:
-            "No personal AI API key configured. Go to Settings → AI Providers to add your own key (Groq offers a free tier).",
-        },
-        503
-      );
-    }
-
-    const providerId: AiProviderId = chosenCred.provider_id;
-    const { data: setting } = await adminClient
-      .from("ai_provider_settings")
-      .select("display_name, is_enabled")
-      .eq("provider_id", providerId)
-      .maybeSingle();
-
-    if (!setting?.is_enabled) {
-      return jsonResponse(
-        {
-          error: `${setting?.display_name || providerId} is disabled by an administrator. Choose another configured provider in Settings → AI Providers.`,
-        },
-        403
-      );
     }
 
     // Per-user cooldown to prevent accidental duplicate clicks
@@ -332,21 +344,48 @@ Deno.serve(async (req: Request) => {
     }
     lastRequestByUser.set(user.id, now);
 
-    const apiKey = await decryptApiKey(
-      chosenCred.encrypted_api_key,
-      chosenCred.encryption_iv,
-      encryptionSecret
-    );
+    const resolved = await resolveCompanyCredential(adminClient, body.providerId);
+    if ("error" in resolved) {
+      return jsonResponse({ error: resolved.error }, resolved.status);
+    }
+
+    const providerId: AiProviderId = resolved.cred.provider_id;
+    const { data: setting } = await adminClient
+      .from("ai_provider_settings")
+      .select("display_name, is_enabled")
+      .eq("provider_id", providerId)
+      .maybeSingle();
+
+    if (!setting?.is_enabled) {
+      return jsonResponse(
+        {
+          error: `${setting?.display_name || providerId} is disabled by an administrator. An administrator can choose another provider in Settings → AI Providers.`,
+        },
+        403
+      );
+    }
 
     const { system, user: userPrompt, maxTokens } = buildPrompts(operation, body);
     const completion = await runProviderCompletion({
       providerId,
-      model: chosenCred.selected_model,
-      apiKey,
+      model: resolved.cred.selected_model,
+      apiKey: resolved.apiKey,
       systemPrompt: system,
       userPrompt,
       maxTokens,
       jsonMode: true,
+    });
+
+    // Log usage (best-effort; failures must not break the response)
+    await adminClient.from("company_ai_usage").insert({
+      user_id: user.id,
+      provider_id: providerId,
+      model: completion.modelUsed,
+      operation,
+      success: true,
+      prompt_tokens: completion.usage.promptTokens ?? null,
+      completion_tokens: completion.usage.completionTokens ?? null,
+      total_tokens: completion.usage.totalTokens ?? null,
     });
 
     const parsed = parseJsonResponseText(completion.content);
