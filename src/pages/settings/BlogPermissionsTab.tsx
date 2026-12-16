@@ -168,9 +168,9 @@ export default function BlogPermissionsTab() {
             Granular Blog &amp; Website Access Control
           </p>
           <p className="text-neutral-600">
-            Administrators always retain full Blog access. Other roles receive zero Blog
-            permissions by default. Only <strong>Staff</strong> users explicitly granted
-            permissions and website access below can use the Blog CMS.
+            Administrators always retain full Blog access. No user receives Blog access by
+            default. Any non-admin user explicitly granted permissions and website access below
+            can use the Blog CMS; access is controlled per person, not by ERP role.
           </p>
         </div>
       </div>
@@ -185,7 +185,7 @@ export default function BlogPermissionsTab() {
       <div className="space-y-3">
         {users.map((u) => {
           const isAdminUser = u.role === 'admin';
-          const isEligibleStaff = u.role === 'staff';
+          const isEligible = !isAdminUser;
           const p = getUserPerms(u.id);
 
           return (
@@ -207,9 +207,9 @@ export default function BlogPermissionsTab() {
                   <span className="text-xs font-medium text-success-700 bg-success-50 px-2.5 py-1 rounded-lg">
                     Full Admin Access (Always Enabled)
                   </span>
-                ) : !isEligibleStaff ? (
+                ) : !isEligible ? (
                   <span className="text-xs text-neutral-400">
-                    Role &quot;{u.role}&quot; has no Blog access
+                    Administrators manage Blog access for other admins in user management
                   </span>
                 ) : (
                   <div className="flex items-center gap-2">
@@ -231,7 +231,7 @@ export default function BlogPermissionsTab() {
                 )}
               </div>
 
-              {isEligibleStaff && (
+              {isEligible && (
                 <>
                   {/* Website Scope */}
                   <div className="pt-2 border-t border-neutral-100">

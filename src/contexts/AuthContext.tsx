@@ -140,7 +140,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const canBlog = (perm: BlogPermissionKey, siteSlug?: string): boolean => {
     if (isAdmin) return true;
-    if (role !== 'staff' || !blogPermissions) return false;
+    // Any non-admin role is eligible if an admin explicitly granted them a
+    // permissions row — Blog access is never implied by the ERP role itself.
+    if (!blogPermissions) return false;
     if (siteSlug && !blogPermissions.allowed_site_slugs.includes(siteSlug)) {
       return false;
     }
