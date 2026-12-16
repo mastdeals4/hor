@@ -31,7 +31,8 @@ type AiOperation =
   | "change_tone"
   | "improve_seo"
   | "grammar"
-  | "caption_alt";
+  | "caption_alt"
+  | "polish_article";
 
 interface AiAssistRequest {
   operation?: AiOperation;
@@ -47,6 +48,8 @@ interface AiAssistRequest {
   keywords?: string[];
   length?: "short" | "medium" | "long";
   tone?: string;
+  articleContext?: Record<string, unknown>;
+  siteProfile?: Record<string, unknown>;
 }
 
 const MAX_INPUT_CHARS = 12000;
@@ -177,6 +180,52 @@ Content Summary: ${(body.fullContentText || body.topic || "").slice(0, 4000)}`,
 Return JSON: { "faqs": [{ "question": string, "answer": string }], "fact_check_notes": string[] }`,
       user: `Title: ${body.title || body.topic || ""}
 Content: ${(body.fullContentText || body.topic || "").slice(0, 5000)}`,
+    };
+  }
+
+  if (op === "polish_article") {
+    const serializedContext = JSON.stringify(body.articleContext || {}).slice(0, MAX_INPUT_CHARS);
+    const serializedProfile = JSON.stringify(body.siteProfile || {}).slice(0, 2500);
+    return {
+      maxTokens: 2400,
+      system: `You are a senior editorial, SEO, and AEO strategist for ${site}. ${guardrails}
+CRITICAL SITE BOUNDARY: Suggest internal links ONLY from the provided "siteProfile.relevantUrls". NEVER suggest URLs from another website or invent URLs.
+Return ONLY valid JSON with these exact keys:
+{
+  "writing_polish": {
+    "paragraph_updates": [{ "block_id": string, "block_type": string, "original": string, "improved": string, "reason": string }],
+    "intro_suggestion": string,
+    "conclusion_suggestion": string,
+    "tone_summary": string
+  },
+  "seo_aeo": {
+    "primary_keyword": string,
+    "secondary_keywords": string[],
+    "search_intent": string,
+    "seo_title": string,
+    "meta_description": string,
+    "suggested_slug": string,
+    "og_title": string,
+    "og_description": string,
+    "og_image_recommendation": string,
+    "missing_topics": string[],
+    "heading_recommendations": string[],
+    "aeo_readability_tips": string[]
+  },
+  "faqs": [{ "question": string, "answer": string, "reason": string }],
+  "links_images": {
+    "internal_links": [{ "anchor_text": string, "url": string, "reason": string }],
+    "external_references": [{ "topic": string, "note": string }],
+    "image_suggestions": [{ "block_id": string, "image_url": string, "current_caption": string, "suggested_alt": string, "suggested_caption": string }]
+  },
+  "fact_check_notes": string[]
+}`,
+      user: `Analyze and polish this complete structured article without changing the author's core intent.
+Site SEO Profile:
+${serializedProfile}
+
+Structured Article Context:
+${serializedContext}`,
     };
   }
 

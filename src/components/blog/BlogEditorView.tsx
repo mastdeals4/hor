@@ -13,6 +13,7 @@ import {
   Globe,
   Link2,
   History,
+  Wand2,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../ui/Toast';
@@ -24,6 +25,9 @@ import BlogPreviewModal from './BlogPreviewModal';
 import BlogAiAssistModal from './BlogAiAssistModal';
 import BlogRevisionsModal from './BlogRevisionsModal';
 import BlogSeoAnalysisPanel from './BlogSeoAnalysisPanel';
+import BlogPolishDrawer from './BlogPolishDrawer';
+import { extractArticleContext } from '../../lib/blockNoteContext';
+import { getSiteSeoProfile } from '../../lib/siteSeoProfiles';
 import { calculateReadingTimeMinutes, extractPlainTextFromHtml } from '../../lib/blogSanitize';
 import {
   buildArticleSchemaJson,
@@ -125,6 +129,7 @@ export default function BlogEditorView({
   const [uploadingCover, setUploadingCover] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [showPolish, setShowPolish] = useState(false);
   const [aiSelectedText, setAiSelectedText] = useState('');
   const [showRevisions, setShowRevisions] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -361,6 +366,14 @@ export default function BlogEditorView({
           >
             <Sparkles className="w-3.5 h-3.5" />
             AI Assist
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPolish(true)}
+            className="btn-secondary text-amber-800 border-amber-200 bg-amber-50/50 hover:bg-amber-50"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            Polish Article
           </button>
           {postId && canRestore && (
             <button
@@ -893,6 +906,85 @@ export default function BlogEditorView({
         initialSelectedText={aiSelectedText}
         onApplyDraft={handleApplyAiSuggestion}
         onInsertText={handleInsertAiText}
+      />
+
+      <BlogPolishDrawer
+        isOpen={showPolish}
+        onClose={() => setShowPolish(false)}
+        articleContext={extractArticleContext({
+          title,
+          slug,
+          excerpt,
+          category,
+          tags: parseCommaList(tagsText),
+          siteSlug: selectedSite?.slug || 'house-of-remedies',
+          contentJson,
+          seoTitle,
+          metaDescription,
+          focusKeywords: parseCommaList(keywordsText),
+          canonicalUrl,
+          ogTitle,
+          ogDescription,
+          faqs,
+        })}
+        siteProfile={getSiteSeoProfile(selectedSite?.slug)}
+        onApplyBlockText={async (blockId, newText) => {
+          if (!editorRef.current) return false;
+          const ok = await editorRef.current.updateBlockTextById(blockId, newText);
+          if (ok) {
+            setDirty(true);
+            toast.success('Block updated (unsaved draft)');
+          }
+          return ok;
+        }}
+        onApplyImageCaption={async (blockId, caption) => {
+          if (!editorRef.current) return false;
+          const ok = await editorRef.current.updateImageCaptionById(blockId, caption);
+          if (ok) {
+            setDirty(true);
+            toast.success('Image caption updated');
+          }
+          return ok;
+        }}
+        onApplySeoField={(field, value) => {
+          if (field === 'seo_title' && typeof value === 'string') setSeoTitle(value);
+          if (field === 'meta_description' && typeof value === 'string') setMetaDescription(value);
+          if (field === 'slug' && typeof value === 'string') {
+            setSlugEditedManually(true);
+            setSlug(value);
+          }
+          if (field === 'og_title' && typeof value === 'string') setOgTitle(value);
+          if (field === 'og_description' && typeof value === 'string') setOgDescription(value);
+          if (field === 'keywords' && Array.isArray(value)) setKeywordsText(value.join(', '));
+          setDirty(true);
+          toast.success('SEO suggestion applied');
+        }}
+        onApplyAllSeo={(seo) => {
+          if (seo.seo_title) setSeoTitle(seo.seo_title);
+          if (seo.meta_description) setMetaDescription(seo.meta_description);
+          if (seo.suggested_slug) {
+            setSlugEditedManually(true);
+            setSlug(seo.suggested_slug);
+          }
+          if (seo.og_title) setOgTitle(seo.og_title);
+          if (seo.og_description) setOgDescription(seo.og_description);
+          const kws = [seo.primary_keyword, ...(seo.secondary_keywords || [])].filter(
+            (x): x is string => Boolean(x)
+          );
+          if (kws.length) setKeywordsText(kws.join(', '));
+          setDirty(true);
+          toast.success('All SEO suggestions applied');
+        }}
+        onApplyFaq={(faq) => {
+          setFaqs((prev) => [...prev, faq]);
+          setDirty(true);
+          toast.success('FAQ added');
+        }}
+        onApplyAllFaqs={(newFaqs) => {
+          setFaqs((prev) => [...prev, ...newFaqs]);
+          setDirty(true);
+          toast.success(`${newFaqs.length} FAQs added`);
+        }}
       />
 
       <ConfirmDialog

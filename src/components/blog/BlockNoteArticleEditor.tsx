@@ -38,6 +38,8 @@ export interface BlockNoteArticleEditorHandle {
   appendMarkdown: (markdown: string) => Promise<void>;
   getSelectedText: () => string;
   replaceSelectedText: (text: string) => Promise<void>;
+  updateBlockTextById: (blockId: string, newText: string) => Promise<boolean>;
+  updateImageCaptionById: (blockId: string, caption: string) => Promise<boolean>;
   getDocument: () => { json: unknown[]; html: string };
 }
 
@@ -143,6 +145,26 @@ const BlockNoteArticleEditor = forwardRef<BlockNoteArticleEditorHandle, BlockNot
           }
           const rawHtml = await editor.blocksToHTMLLossy(editor.document);
           onChange(editor.document as unknown[], sanitizeBlogHtml(rawHtml));
+        },
+        updateBlockTextById: async (blockId: string, newText: string) => {
+          const target = editor.getBlock(blockId);
+          if (!target) return false;
+          editor.updateBlock(target, {
+            content: [{ type: 'text', text: newText, styles: {} }],
+          } as PartialBlock);
+          const rawHtml = await editor.blocksToHTMLLossy(editor.document);
+          onChange(editor.document as unknown[], sanitizeBlogHtml(rawHtml));
+          return true;
+        },
+        updateImageCaptionById: async (blockId: string, caption: string) => {
+          const target = editor.getBlock(blockId);
+          if (!target || target.type !== 'image') return false;
+          editor.updateBlock(target, {
+            props: { caption },
+          } as PartialBlock);
+          const rawHtml = await editor.blocksToHTMLLossy(editor.document);
+          onChange(editor.document as unknown[], sanitizeBlogHtml(rawHtml));
+          return true;
         },
         getDocument: () => ({
           json: editor.document as unknown[],

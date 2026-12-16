@@ -124,29 +124,42 @@ export default function BlogSeoAnalysisPanel({
         )}
       </div>
 
-      {/* Technical vs Editorial Checks */}
-      <div className="space-y-2">
-        <p className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wide">
-          Technical &amp; Editorial Checks
-        </p>
-        {report.checks.map((c) => (
-          <div
-            key={c.id}
-            className="flex items-start gap-2 p-2.5 rounded-lg border border-neutral-100 bg-white text-xs"
-          >
-            <StatusIcon status={c.status} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-semibold text-neutral-800">{c.label}</span>
-                <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-neutral-100 text-neutral-500">
-                  {c.category}
-                </span>
+      {/* 4 Distinct Assessments */}
+      {(
+        [
+          { group: 'technical', title: '1. Technical SEO (Deterministic)' },
+          { group: 'content', title: '2. Content Quality' },
+          { group: 'intent', title: '3. Search Intent & Keyword Relevance' },
+          { group: 'aeo', title: '4. AI Answer Readiness (AEO/GEO)' },
+        ] as const
+      ).map((section) => {
+        const items = report.checks.filter((c) => c.group === section.group);
+        if (items.length === 0) return null;
+        return (
+          <div key={section.group} className="space-y-1.5">
+            <p className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wide">
+              {section.title}
+            </p>
+            {items.map((c) => (
+              <div
+                key={c.id}
+                className="flex items-start gap-2 p-2.5 rounded-lg border border-neutral-100 bg-white text-xs"
+              >
+                <StatusIcon status={c.status} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-neutral-800">{c.label}</span>
+                    <span className="text-[9px] uppercase px-1 rounded bg-neutral-100 text-neutral-500">
+                      {c.category}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">{c.detail}</p>
+                </div>
               </div>
-              <p className="text-[11px] text-neutral-600 mt-0.5">{c.detail}</p>
-            </div>
+            ))}
           </div>
-        ))}
-      </div>
+        );
+      })}
 
       {/* Structured Data Validation */}
       <div className="p-3 rounded-xl border border-neutral-200 space-y-1.5 text-xs">

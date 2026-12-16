@@ -167,7 +167,8 @@ export type BlogAiOperation =
   | 'change_tone'
   | 'improve_seo'
   | 'grammar'
-  | 'caption_alt';
+  | 'caption_alt'
+  | 'polish_article';
 
 export interface BlogAiStatus {
   configured: boolean;
@@ -193,6 +194,52 @@ export interface BlogAiAssistRequest {
   keywords?: string[];
   length?: 'short' | 'medium' | 'long';
   tone?: string;
+  articleContext?: Record<string, unknown>;
+  siteProfile?: Record<string, unknown>;
+}
+
+export interface BlogPolishParagraphUpdate {
+  block_id: string;
+  block_type: string;
+  original: string;
+  improved: string;
+  reason: string;
+}
+
+export interface BlogPolishSuggestion {
+  writing_polish?: {
+    paragraph_updates?: BlogPolishParagraphUpdate[];
+    intro_suggestion?: string;
+    conclusion_suggestion?: string;
+    tone_summary?: string;
+  };
+  seo_aeo?: {
+    primary_keyword?: string;
+    secondary_keywords?: string[];
+    search_intent?: string;
+    seo_title?: string;
+    meta_description?: string;
+    suggested_slug?: string;
+    og_title?: string;
+    og_description?: string;
+    og_image_recommendation?: string;
+    missing_topics?: string[];
+    heading_recommendations?: string[];
+    aeo_readability_tips?: string[];
+  };
+  faqs?: Array<BlogFaqItem & { reason?: string }>;
+  links_images?: {
+    internal_links?: Array<{ anchor_text: string; url: string; reason: string }>;
+    external_references?: Array<{ topic: string; note: string }>;
+    image_suggestions?: Array<{
+      block_id: string;
+      image_url: string;
+      current_caption: string;
+      suggested_alt: string;
+      suggested_caption: string;
+    }>;
+  };
+  fact_check_notes?: string[];
 }
 
 export interface BlogAiSuggestion {
@@ -228,6 +275,7 @@ export interface BlogAiSuggestion {
 export interface BlogAiAssistResponse {
   operation: BlogAiOperation;
   provider: string;
+  providerName?: string;
   modelUsed: string;
   billingMode: string;
   suggestion: BlogAiSuggestion;

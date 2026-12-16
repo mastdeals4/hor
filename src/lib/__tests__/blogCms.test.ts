@@ -25,6 +25,15 @@ import {
   testCompanyAiCredential,
   updateCompanyAiModel,
 } from '../../services/aiCredentialsService';
+import { getSiteSeoProfile } from '../siteSeoProfiles';
+import { extractArticleContext } from '../blockNoteContext';
+import {
+  DEFAULT_WEBSITE_PUBLIC_SETTINGS,
+  isValidContactEmail,
+  isValidContactPhone,
+  isValidSocialUrl,
+  validateWebsitePublicSettings,
+} from '../websiteSettingsValidation';
 
 vi.mock('../supabase', () => ({
   supabase: {
@@ -305,5 +314,89 @@ describe('Blog Storage Paths & Groq Free AI Controls', () => {
     expect(granted.success).toBe(true);
 
     fetchSpy.mockRestore();
+  });
+});
+
+describe('Site SEO Profiles, BlockNote Context & Website Settings Validation', () => {
+  it('keeps House of Remedies and Prachi Ful Fagar SEO profiles strictly isolated', () => {
+    const hor = getSiteSeoProfile('house-of-remedies');
+    const prachi = getSiteSeoProfile('prachi-ful-fagar');
+    expect(hor.domain).toBe('houseofremedies.in');
+    expect(hor.relevantUrls.every((u) => u.url.includes('houseofremedies.in'))).toBe(true);
+    expect(prachi.domain).toBe('prachifulfagar.com');
+    expect(prachi.relevantUrls.every((u) => u.url.includes('prachifulfagar.com'))).toBe(true);
+  });
+
+  it('extracts structured BlockNote context including headings, links, tables, and image captions', () => {
+    const ctx = extractArticleContext({
+      title: 'Crystal Placement Guide',
+      slug: 'crystal-placement-guide',
+      excerpt: 'Where to place crystals.',
+      category: 'Crystals & Gemstones',
+      tags: ['crystals'],
+      siteSlug: 'house-of-remedies',
+      contentJson: [
+        {
+          id: 'b1',
+          type: 'heading',
+          props: { level: 2 },
+          content: [{ type: 'text', text: 'North Corner' }],
+        },
+        {
+          id: 'b2',
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Visit ' },
+            {
+              type: 'link',
+              href: 'https://houseofremedies.in/shop',
+              content: [{ type: 'text', text: 'our shop' }],
+            },
+          ],
+        },
+        {
+          id: 'b3',
+          type: 'image',
+          props: { url: 'https://cdn.example.com/pic.jpg', caption: 'Amethyst cluster' },
+        },
+      ],
+      seoTitle: 'Crystal Placement',
+      metaDescription: 'Placement guide',
+      focusKeywords: ['crystals'],
+      canonicalUrl: '',
+      ogTitle: '',
+      ogDescription: '',
+      faqs: [{ question: 'Why North?', answer: 'Supports calm.' }],
+    });
+
+    expect(ctx.blocks).toHaveLength(3);
+    expect(ctx.blocks[0].type).toBe('heading');
+    expect(ctx.blocks[0].level).toBe(2);
+    expect(ctx.blocks[1].links[0].href).toBe('https://houseofremedies.in/shop');
+    expect(ctx.blocks[2].imageCaption).toBe('Amethyst cluster');
+    expect(ctx.plainText).toContain('North Corner');
+  });
+
+  it('validates Website Public Settings contacts, emails, and social links', () => {
+    expect(validateWebsitePublicSettings(DEFAULT_WEBSITE_PUBLIC_SETTINGS)).toBeNull();
+    expect(isValidContactPhone('+91 77700 01302')).toBe(true);
+    expect(isValidContactEmail('hello@houseofremedies.in')).toBe(true);
+    expect(isValidSocialUrl('https://instagram.com/houseofremedies')).toBe(true);
+    expect(isValidSocialUrl('javascript:alert(1)')).toBe(false);
+
+    expect(
+      validateWebsitePublicSettings({
+        ...DEFAULT_WEBSITE_PUBLIC_SETTINGS,
+        youtube_enabled: true,
+        youtube_url: '',
+      })
+    ).toMatch(/without a valid URL/i);
+
+    expect(
+      validateWebsitePublicSettings({
+        ...DEFAULT_WEBSITE_PUBLIC_SETTINGS,
+        public_contact_email: 'not-an-email',
+      })
+    ).toMatch(/Email/i);
   });
 });

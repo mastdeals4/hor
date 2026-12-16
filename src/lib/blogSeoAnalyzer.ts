@@ -2,8 +2,11 @@ import { calculateReadingTimeMinutes, extractPlainTextFromHtml } from './blogSan
 import { buildArticleSchemaJson, buildFaqSchemaJson, slugify } from '../services/blogService';
 import type { BlogFaqItem } from '../types/blog';
 
+export type SeoAssessmentGroup = 'technical' | 'content' | 'intent' | 'aeo';
+
 export interface SeoCheckItem {
   id: string;
+  group: SeoAssessmentGroup;
   category: 'technical' | 'editorial';
   label: string;
   status: 'pass' | 'warn' | 'fail';
@@ -101,6 +104,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (!effectiveSeoTitle) {
     checks.push({
       id: 'seo-title',
+      group: 'technical',
       category: 'technical',
       label: 'SEO Title',
       status: 'fail',
@@ -109,14 +113,16 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else if (effectiveSeoTitle.length < 30 || effectiveSeoTitle.length > 65) {
     checks.push({
       id: 'seo-title',
+      group: 'technical',
       category: 'technical',
       label: 'SEO Title Length',
       status: 'warn',
-      detail: `${effectiveSeoTitle.length} chars (recommended 45–60 chars to avoid search truncation).`,
+      detail: `${effectiveSeoTitle.length} chars (recommended 50–60 chars to avoid search truncation).`,
     });
   } else {
     checks.push({
       id: 'seo-title',
+      group: 'technical',
       category: 'technical',
       label: 'SEO Title Length',
       status: 'pass',
@@ -129,6 +135,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (!effectiveMeta) {
     checks.push({
       id: 'meta-desc',
+      group: 'technical',
       category: 'technical',
       label: 'Meta Description',
       status: 'fail',
@@ -137,6 +144,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else if (effectiveMeta.length < 90 || effectiveMeta.length > 160) {
     checks.push({
       id: 'meta-desc',
+      group: 'technical',
       category: 'technical',
       label: 'Meta Description Length',
       status: 'warn',
@@ -145,6 +153,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else {
     checks.push({
       id: 'meta-desc',
+      group: 'technical',
       category: 'technical',
       label: 'Meta Description Length',
       status: 'pass',
@@ -157,6 +166,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (!cleanSlug || cleanSlug === 'untitled-article') {
     checks.push({
       id: 'slug',
+      group: 'technical',
       category: 'technical',
       label: 'URL Slug',
       status: 'warn',
@@ -165,6 +175,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else if (cleanSlug.length > 75) {
     checks.push({
       id: 'slug',
+      group: 'technical',
       category: 'technical',
       label: 'URL Slug',
       status: 'warn',
@@ -173,6 +184,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else {
     checks.push({
       id: 'slug',
+      group: 'technical',
       category: 'technical',
       label: 'URL Slug',
       status: 'pass',
@@ -186,14 +198,16 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (h2Matches.length === 0) {
     checks.push({
       id: 'headings',
+      group: 'technical',
       category: 'technical',
       label: 'Heading Hierarchy',
       status: wordCount > 250 ? 'warn' : 'fail',
-      detail: 'No H2 subheadings found. Break content into scannable H2/H3 sections for readers and AI answer engines.',
+      detail: 'No H2 subheadings found. Break content into scannable H2/H3 sections.',
     });
   } else {
     checks.push({
       id: 'headings',
+      group: 'technical',
       category: 'technical',
       label: 'Heading Hierarchy',
       status: 'pass',
@@ -207,6 +221,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (input.coverImageUrl && !input.coverImageAlt?.trim()) {
     checks.push({
       id: 'alt-text',
+      group: 'technical',
       category: 'technical',
       label: 'Image Alt Text',
       status: 'warn',
@@ -215,6 +230,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else if (missingInlineAlt > 0) {
     checks.push({
       id: 'alt-text',
+      group: 'technical',
       category: 'technical',
       label: 'Image Alt Text',
       status: 'warn',
@@ -223,6 +239,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   } else {
     checks.push({
       id: 'alt-text',
+      group: 'technical',
       category: 'technical',
       label: 'Image Alt Text',
       status: 'pass',
@@ -230,22 +247,25 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
     });
   }
 
-  // 6. Content Completeness & Readability
-  if (wordCount < 300) {
+  // 6. Topic-Based Content Completeness (not arbitrary word count)
+  const hasIntroAndSections = wordCount >= 120 && h2Matches.length >= 1;
+  if (!hasIntroAndSections) {
     checks.push({
       id: 'completeness',
+      group: 'content',
       category: 'editorial',
-      label: 'Content Depth & Completeness',
+      label: 'Topic Coverage & Structure',
       status: 'warn',
-      detail: `${wordCount} words. Comprehensive informational articles typically cover 600+ words with practical steps.`,
+      detail: 'Include a clear introduction, at least one H2 section, and practical takeaways covering the topic.',
     });
   } else {
     checks.push({
       id: 'completeness',
+      group: 'content',
       category: 'editorial',
-      label: 'Content Depth & Completeness',
+      label: 'Topic Coverage & Structure',
       status: 'pass',
-      detail: `${wordCount} words (~${readingTimeMinutes} min read).`,
+      detail: `Well-structured coverage (${wordCount} words, ${h2Matches.length} main section(s)).`,
     });
   }
 
@@ -254,14 +274,16 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (linkCount === 0) {
     checks.push({
       id: 'links',
+      group: 'content',
       category: 'editorial',
       label: 'Internal & Reference Links',
       status: 'warn',
-      detail: 'No links found. Consider linking to relevant products, guides, or authoritative references.',
+      detail: 'No links found. Link to relevant pages on this website or verifiable references.',
     });
   } else {
     checks.push({
       id: 'links',
+      group: 'content',
       category: 'editorial',
       label: 'Internal & Reference Links',
       status: 'pass',
@@ -269,39 +291,97 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
     });
   }
 
-  // 8. FAQ & Answer-Engine Readiness
+  // 8. Search Intent & Keyword Relevance
+  const kwLower = primaryKeyword.toLowerCase();
+  const inTitle = kwLower ? input.title.toLowerCase().includes(kwLower) : false;
+  const inBody = kwLower ? plainText.toLowerCase().includes(kwLower) : false;
+  if (!kwLower) {
+    checks.push({
+      id: 'keyword-relevance',
+      group: 'intent',
+      category: 'editorial',
+      label: 'Primary Keyword & Intent',
+      status: 'warn',
+      detail: 'Add a focus keyword to evaluate search intent alignment.',
+    });
+  } else if (inTitle && inBody) {
+    checks.push({
+      id: 'keyword-relevance',
+      group: 'intent',
+      category: 'editorial',
+      label: 'Primary Keyword & Intent',
+      status: 'pass',
+      detail: `"${primaryKeyword}" appears naturally in title and body.`,
+    });
+  } else {
+    checks.push({
+      id: 'keyword-relevance',
+      group: 'intent',
+      category: 'editorial',
+      label: 'Primary Keyword & Intent',
+      status: 'warn',
+      detail: `Ensure "${primaryKeyword}" appears naturally in the title and main content (avoid stuffing).`,
+    });
+  }
+
+  // 9. FAQ & Answer-Engine Readiness
   const validFaqs = input.faqs.filter((f) => f.question.trim() && f.answer.trim());
   const hasListsOrTables = /<(ul|ol|table)\b/i.test(input.contentHtml);
   if (validFaqs.length === 0) {
     checks.push({
       id: 'faq-aeo',
+      group: 'aeo',
       category: 'editorial',
-      label: 'FAQ & AI Answer-Engine Readiness',
+      label: 'FAQ & AI Answer Readiness',
       status: 'warn',
-      detail: 'Add 2–4 concise Q&A pairs in the FAQs tab to generate FAQPage schema and improve AI answer extraction.',
+      detail: 'Add 2–4 concise Q&A pairs to generate FAQPage schema and improve AI answer extraction.',
     });
   } else {
     checks.push({
       id: 'faq-aeo',
+      group: 'aeo',
       category: 'editorial',
-      label: 'FAQ & AI Answer-Engine Readiness',
+      label: 'FAQ & AI Answer Readiness',
       status: 'pass',
       detail: `${validFaqs.length} FAQ(s) ready${hasListsOrTables ? ' + structured lists/tables present' : ''}.`,
     });
   }
 
-  // 9. Unsupported Claims Warning
+  // 10. Excerpt / Direct Answer Summary
+  if (!input.excerpt.trim()) {
+    checks.push({
+      id: 'aeo-summary',
+      group: 'aeo',
+      category: 'editorial',
+      label: 'Direct Answer Summary (Excerpt)',
+      status: 'warn',
+      detail: 'Add a concise 1–2 sentence excerpt so readers and AI engines immediately grasp the takeaway.',
+    });
+  } else {
+    checks.push({
+      id: 'aeo-summary',
+      group: 'aeo',
+      category: 'editorial',
+      label: 'Direct Answer Summary (Excerpt)',
+      status: 'pass',
+      detail: 'Clear summary excerpt provided.',
+    });
+  }
+
+  // 11. Unsupported Claims Warning
   if (/\b(100%\s*guaranteed|miracle\s*cure|instant\s*cure|scientifically\s*proven\s*to\s*cure)\b/i.test(plainText)) {
     checks.push({
       id: 'claims',
+      group: 'content',
       category: 'editorial',
       label: 'Factual & Claim Safety',
       status: 'warn',
-      detail: 'Detected absolute/guaranteed claim phrasing. Prefer balanced, factual guidance without exaggerated guarantees.',
+      detail: 'Detected absolute/guaranteed claim phrasing. Prefer balanced, factual guidance.',
     });
   } else {
     checks.push({
       id: 'claims',
+      group: 'content',
       category: 'editorial',
       label: 'Factual & Claim Safety',
       status: 'pass',
@@ -309,7 +389,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
     });
   }
 
-  // 10. Duplicate Title Check
+  // 12. Duplicate Title Check
   const normalizedTitle = input.title.trim().toLowerCase();
   const hasDuplicateTitle = (input.existingTitles || []).some(
     (t) => t.trim().toLowerCase() === normalizedTitle && normalizedTitle.length > 0
@@ -317,6 +397,7 @@ export function analyzeBlogContent(input: SeoAnalysisInput): SeoAnalysisReport {
   if (hasDuplicateTitle) {
     checks.push({
       id: 'duplicate',
+      group: 'technical',
       category: 'technical',
       label: 'Duplicate Title Check',
       status: 'warn',
