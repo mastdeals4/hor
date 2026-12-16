@@ -2,10 +2,9 @@
 
 ## Product intent & audience
 
-- Vite + React app backed by Supabase (Postgres + storage).
-- Content-managed website for two sites: "House of Remedies" and "Prachi Ful Fagar" (seeded in `content_sites`).
-- Includes a blog CMS (posts, revisions, slug redirects, public read-only views, blog image storage bucket).
-- Includes an AI providers BYOK feature: admin-configured providers (Groq, Gemini, OpenAI, Anthropic, Mistral, OpenRouter) plus per-user API keys stored encrypted, readable only by server functions.
+- Vite + React app ("HOR App") backed exclusively by the connected Supabase project `gtyxjbpbsvzdqfiamnvh`. Bolt Cloud Database is not used anywhere; no other Supabase project may be created.
+- Content-managed platform for two public sites: "House of Remedies" and "Prachi Ful Fagar" (seeded in `content_sites`), plus business modules (ERP/finance/inventory/CRM/payments) that are off-limits to modification.
+- Includes a blog CMS (posts, revisions, slug redirects, per-site public read views, `blog-images` storage bucket) and an AI BYOK feature: admin-configured providers (Groq recommended/free, Gemini, OpenAI, Claude, Mistral, OpenRouter) plus per-user API keys stored encrypted, readable only by server-side edge functions. No automatic fallback to paid providers.
 
 ## Brand personality & voice
 
@@ -13,18 +12,23 @@
 
 ## Visual design & UX direction
 
-- Blog and settings screens fetch data directly from Supabase tables; they fail if migrations are missing (e.g., missing `content_sites` table).
-- Auth/permissions modeled in DB via an `is_admin()` helper function and role setup (office_staff migration).
+- Settings → AI Providers is where users configure personal API keys; keys save/test from there once the encryption secret exists.
+- Responsive preview across desktop, tablet, and mobile is an expected check for public/blog screens.
+- SEO and AI-assist features surface in the blog editor workflow.
 
 ## Decisions, constraints & rationale
 
-- Database migrations are applied manually via Supabase, in filename order by timestamp prefix.
-- Migration dependency chain matters: blog CMS migration requires `is_admin()` from an earlier Dec 14 office-staff migration; that prerequisite was applied first (2026-12-16 session).
-- Applied migrations: `20261216000000_create_blog_cms.sql`, `20261216000001_create_ai_providers_byok.sql` (both verified in DB).
-- BYOK keys must never be logged or echoed; only server functions decrypt them.
-- Migration calls can time out without clear feedback — always verify table creation after applying rather than trusting the response.
+- Migrations applied in timestamp order: office-staff helpers (`is_admin()`) → `20261216000000_create_blog_cms.sql` → `20261216000001_create_ai_providers_byok.sql`. All verified live with RLS enabled on all seven new tables.
+- The Supabase database was found reset to an August state mid-project (blog/AI tables and helper migrations vanished; ERP data intact). Migrations were re-applied and verified. Treat DB state as unreliable until re-verified each session.
+- Hardening migration added: blog trigger functions and permission helpers restricted from direct `anon`/external calls.
+- Edge functions `ai-credentials` and `blog-ai-assist` are deployed and active, shared provider module bundled. New function deploys may need a file-touch marker to trigger change detection; no `config.toml` existed — one was created listing all five functions.
+- `AI_CREDENTIALS_ENCRYPTION_KEY` (any 30+ char random string; SHA-256 of the string) must exist in Supabase Edge Function Secrets. **Not yet set — user must add it** via Bolt Secrets UI or Supabase dashboard. Key saving fails with a clear error until then.
+- BYOK keys never logged or echoed; credentials table fully closed to browsers, only server functions read it, scoped to the signed-in user. Public sites can only read their own published articles.
+- Do not modify either public website, ERP/finance/inventory/CRM/payment workflows, or disable RLS. Never claim deployment/verification without checking the live Supabase project.
+- Migration calls can time out silently — always verify table creation afterwards rather than trusting the response.
 
 ## Open questions & assumptions
 
-- The "Prachi Ful Fagar" content (Gujarati name) may require multilingual content support — unconfirmed.
-- Admin role assignment for real users may still be pending; only the helper function is confirmed in place.
+- "Prachi Ful Fagar" (Gujarati name) may require multilingual content support — unconfirmed.
+- Admin role assignment for real users may still be pending; only helper functions confirmed in place.
+- User has not yet confirmed adding `AI_CREDENTIALS_ENCRYPTION_KEY`; final BYOK save/test flow remains unverified until then.
