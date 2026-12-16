@@ -610,6 +610,7 @@ export interface UserProfile {
   username: string;
   display_name: string;
   email: string;
+  can_manage_blog?: boolean;
   created_at: string;
   last_sign_in?: string;
 }
@@ -805,7 +806,9 @@ export type ActivePage =
   | 'bundles'
   | 'bulk-weight'
   | 'shipping-rates'
-  | 'drop-shipments';
+  | 'drop-shipments'
+  | 'blog'
+  | 'articles';
 
 export interface ProductBundle {
   id: string;

@@ -28,6 +28,7 @@ import Reports from './pages/Reports';
 import Automation from './pages/Automation';
 import Settings from './pages/Settings';
 import InquiryLeads from './pages/InquiryLeads';
+import Blog from './pages/Blog';
 // Deprecated - replaced by B2B Sales Order flow
 // import DropShipments from './pages/sales/DropShipments';
 import type { ActivePage, DeliveryChallan as DCType } from './types';
@@ -61,10 +62,12 @@ const PAGE_TITLES: Partial<Record<ActivePage, string>> = {
   bundles: 'Bundles & Combos',
   'bulk-weight': 'Bulk Weight Editor',
   'shipping-rates': 'Shipping Rates',
+  blog: 'Content Management · Blog',
+  articles: 'Content Management · Articles',
 };
 
 function AppShell() {
-  const { user, isAuthLoading, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, canAccessReports } = useAuth();
+  const { user, isAuthLoading, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, canAccessReports, canManageBlog } = useAuth();
   const [activePage, setActivePage] = useState<ActivePage>('dashboard');
   const [pageState, setPageState] = useState<PageState>({});
 
@@ -102,8 +105,10 @@ function AppShell() {
       case 'courier': return canAccessSales ? <Courier prefillFromDC={pageState.prefillDCForShipment} /> : <Dashboard onNavigate={navigate} />;
       case 'reports': return canAccessReports ? <Reports /> : <Dashboard onNavigate={navigate} />;
       case 'automation': return isAdmin ? <Automation /> : <Dashboard onNavigate={navigate} />;
-      case 'settings': return isAdmin ? <Settings /> : <Dashboard onNavigate={navigate} />;
+      case 'settings': return (isAdmin || canManageBlog) ? <Settings /> : <Dashboard onNavigate={navigate} />;
       case 'inquiry-leads': return <InquiryLeads />;
+      case 'blog': return canManageBlog ? <Blog defaultTab="all" /> : <Dashboard onNavigate={navigate} />;
+      case 'articles': return canManageBlog ? <Blog defaultTab="all" /> : <Dashboard onNavigate={navigate} />;
       // Deprecated - replaced by B2B Sales Order flow
       case 'drop-shipments': return <Dashboard onNavigate={navigate} />;
       default: return <Dashboard onNavigate={navigate} />;

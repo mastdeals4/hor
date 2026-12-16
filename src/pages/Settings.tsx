@@ -1,24 +1,38 @@
 import { useState } from 'react';
-import { Building2, Warehouse, Layers, Users, Globe, Truck } from 'lucide-react';
+import { Building2, Warehouse, Layers, Users, Globe, Truck, ShieldCheck, KeyRound } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import CompanySettingsTab from './settings/CompanySettingsTab';
 import CompaniesTab from './settings/CompaniesTab';
 import GodownsTab from './settings/GodownsTab';
 import UsersTab from './settings/UsersTab';
 import WebsiteSettingsTab from './settings/WebsiteSettingsTab';
 import ShippingSettingsTab from './settings/ShippingSettingsTab';
+import BlogPermissionsTab from './settings/BlogPermissionsTab';
+import AiProvidersTab from './settings/AiProvidersTab';
 
-type SettingsTab = 'companies' | 'company' | 'godowns' | 'users' | 'website' | 'shipping';
+type SettingsTab = 'companies' | 'company' | 'godowns' | 'users' | 'website' | 'shipping' | 'blog-permissions' | 'ai-providers';
 
 export default function Settings() {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('companies');
+  const { isAdmin, canBlog } = useAuth();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    isAdmin ? 'companies' : 'ai-providers'
+  );
 
   const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'companies', label: 'Billing Entities', icon: Layers },
-    { id: 'users',     label: 'Users',            icon: Users },
-    { id: 'company',   label: 'Default Settings', icon: Building2 },
-    { id: 'godowns',   label: 'Godowns',          icon: Warehouse },
-    { id: 'website',   label: 'Website',          icon: Globe },
-    { id: 'shipping',  label: 'Shipping',         icon: Truck },
+    ...(isAdmin
+      ? [
+          { id: 'companies' as const, label: 'Billing Entities', icon: Layers },
+          { id: 'users' as const, label: 'Users', icon: Users },
+          { id: 'company' as const, label: 'Default Settings', icon: Building2 },
+          { id: 'godowns' as const, label: 'Godowns', icon: Warehouse },
+          { id: 'website' as const, label: 'Website', icon: Globe },
+          { id: 'shipping' as const, label: 'Shipping', icon: Truck },
+        ]
+      : []),
+    ...(isAdmin || canBlog('manage_permissions')
+      ? [{ id: 'blog-permissions' as const, label: 'Blog Permissions', icon: ShieldCheck }]
+      : []),
+    { id: 'ai-providers' as const, label: 'AI Providers', icon: KeyRound },
   ];
 
   return (
@@ -45,12 +59,14 @@ export default function Settings() {
         </div>
       </div>
       <div className="flex-1">
-        {activeTab === 'companies' && <CompaniesTab />}
-        {activeTab === 'users'     && <UsersTab />}
-        {activeTab === 'company'   && <CompanySettingsTab />}
-        {activeTab === 'godowns'   && <GodownsTab />}
-        {activeTab === 'website'   && <WebsiteSettingsTab />}
-        {activeTab === 'shipping'  && <ShippingSettingsTab />}
+        {isAdmin && activeTab === 'companies' && <CompaniesTab />}
+        {isAdmin && activeTab === 'users' && <UsersTab />}
+        {isAdmin && activeTab === 'company' && <CompanySettingsTab />}
+        {isAdmin && activeTab === 'godowns' && <GodownsTab />}
+        {isAdmin && activeTab === 'website' && <WebsiteSettingsTab />}
+        {isAdmin && activeTab === 'shipping' && <ShippingSettingsTab />}
+        {(isAdmin || canBlog('manage_permissions')) && activeTab === 'blog-permissions' && <BlogPermissionsTab />}
+        {activeTab === 'ai-providers' && <AiProvidersTab />}
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ import {
   Truck, BookOpen, Receipt, Zap, LogOut, Moon, RotateCcw,
   CalendarDays, CircleUser as UserCircle2, Settings,
   CreditCard, PackageCheck, Pencil, X, CheckCircle, Eye, EyeOff, ArrowLeftRight,
-  Bell, ExternalLink, Trash2, Inbox, ChevronDown, ChevronRight, Truck as TruckIcon
+  Bell, ExternalLink, Trash2, Inbox, ChevronDown, ChevronRight, Truck as TruckIcon, Newspaper, PenSquare
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
@@ -16,7 +16,7 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
-  const { profile, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, canAccessReports, signOut } = useAuth();
+  const { profile, isAdmin, canAccessFinance, canAccessSales, canAccessInventory, canAccessExpenses, canAccessReports, canManageBlog, signOut } = useAuth();
   const [unpaidInvoices, setUnpaidInvoices] = useState(0);
   const [unreadReminders, setUnreadReminders] = useState(0);
   const [reminders, setReminders] = useState<Reminder[]>([]);
@@ -259,11 +259,21 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
             </>
           )}
 
-          {isAdmin && (
+          {canManageBlog && (
             <>
-              <SectionLabel label="Admin" />
+              <SectionLabel label="Content Management" />
               <div className="space-y-0">
-                <NavItem id="settings" label="Settings" icon={Settings} />
+                <NavItem id="blog" label="Blog" icon={PenSquare} />
+                <NavItem id="articles" label="Articles" icon={Newspaper} />
+              </div>
+            </>
+          )}
+
+          {(isAdmin || canManageBlog) && (
+            <>
+              <SectionLabel label={isAdmin ? 'Admin' : 'Preferences'} />
+              <div className="space-y-0">
+                <NavItem id="settings" label={isAdmin ? 'Settings' : 'AI Providers'} icon={Settings} />
               </div>
             </>
           )}

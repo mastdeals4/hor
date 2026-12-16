@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase, getSessionWithRetry } from '../lib/supabase';
 import type { UserProfile } from '../types';
+import type { BlogPermissionKey, BlogPermissions } from '../types/blog';
 
 export type UserRole = 'admin' | 'staff' | 'accountant' | 'user' | 'office_staff';
 
@@ -20,6 +21,9 @@ interface AuthContextType {
   canAccessSales: boolean;
   canAccessReports: boolean;
   canAccessB2B: boolean;
+  canManageBlog: boolean;
+  blogPermissions: BlogPermissions | null;
+  canBlog: (perm: BlogPermissionKey, siteSlug?: string) => boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (username: string, password: string, role: UserRole, customEmail?: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -31,6 +35,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [blogPermissions, setBlogPermissions] = useState<BlogPermissions | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
   const fetchProfile = async (userId: string) => {
@@ -42,6 +47,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
     const resolvedProfile = data || null;
     setProfile(resolvedProfile);
+
+    if (resolvedProfile && resolvedProfile.role !== 'admin') {
+      const { data: permData } = await supabase
+        .from('blog_permissions')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle();
+      setBlogPermissions((permData as BlogPermissions | null) || null);
+    } else {
+      setBlogPermissions(null);
+    }
+
     return resolvedProfile;
   };
 
@@ -56,6 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(resolvedSession?.user ?? null);
       if (!resolvedSession?.user) {
         setProfile(null);
+        setBlogPermissions(null);
         setIsAuthLoading(false);
         return;
       }
@@ -120,6 +138,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isStaff = role === 'staff' || role === 'user';
   const isOfficeStaff = role === 'office_staff';
 
+  const canBlog = (perm: BlogPermissionKey, siteSlug?: string): boolean => {
+    if (isAdmin) return true;
+    if (role !== 'staff' || !blogPermissions) return false;
+    if (siteSlug && !blogPermissions.allowed_site_slugs.includes(siteSlug)) {
+      return false;
+    }
+    const map: Record<BlogPermissionKey, boolean> = {
+      view_dashboard: blogPermissions.can_view_dashboard,
+      create_articles: blogPermissions.can_create_articles,
+      edit_own_articles: blogPermissions.can_edit_own_articles,
+      edit_all_articles: blogPermissions.can_edit_all_articles,
+      publish_articles: blogPermissions.can_publish_articles,
+      unpublish_articles: blogPermissions.can_unpublish_articles,
+      delete_articles: blogPermissions.can_delete_articles,
+      restore_revisions: blogPermissions.can_restore_revisions,
+      manage_seo: blogPermissions.can_manage_seo,
+      manage_site_settings: blogPermissions.can_manage_site_settings,
+      manage_permissions: blogPermissions.can_manage_permissions,
+    };
+    return Boolean(map[perm]);
+  };
+
+  const canManageBlog =
+    isAdmin ||
+    canBlog('view_dashboard') ||
+    canBlog('create_articles') ||
+    canBlog('edit_own_articles') ||
+    canBlog('edit_all_articles');
+
   return (
     <AuthContext.Provider value={{
       user, session, profile,
@@ -134,6 +181,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       canAccessSales: isAdmin || isStaff || isAccountant,
       canAccessReports: isAdmin || isStaff || isAccountant,
       canAccessB2B: isAdmin || isStaff || isAccountant,
+      canManageBlog,
+      blogPermissions,
+      canBlog,
       signIn, signUp, signOut,
     }}>
       {children}
