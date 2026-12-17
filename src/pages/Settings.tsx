@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Building2, Warehouse, Layers, Users, Globe, Truck, ShieldCheck, KeyRound } from 'lucide-react';
+import { Building2, Warehouse, Layers, Users, Globe, Truck, ShieldCheck, KeyRound, ImageDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import CompanySettingsTab from './settings/CompanySettingsTab';
 import CompaniesTab from './settings/CompaniesTab';
@@ -9,8 +9,9 @@ import WebsiteSettingsTab from './settings/WebsiteSettingsTab';
 import ShippingSettingsTab from './settings/ShippingSettingsTab';
 import BlogPermissionsTab from './settings/BlogPermissionsTab';
 import AiProvidersTab from './settings/AiProvidersTab';
+import ImageOptimizationTab from './settings/ImageOptimizationTab';
 
-type SettingsTab = 'companies' | 'company' | 'godowns' | 'users' | 'website' | 'shipping' | 'blog-permissions' | 'ai-providers';
+type SettingsTab = 'companies' | 'company' | 'godowns' | 'users' | 'website' | 'shipping' | 'blog-permissions' | 'ai-providers' | 'image-optimization';
 
 export default function Settings() {
   const { isAdmin, canBlog } = useAuth();
@@ -27,6 +28,7 @@ export default function Settings() {
           { id: 'godowns' as const, label: 'Godowns', icon: Warehouse },
           { id: 'website' as const, label: 'Website', icon: Globe },
           { id: 'shipping' as const, label: 'Shipping', icon: Truck },
+          { id: 'image-optimization' as const, label: 'Image Optimization', icon: ImageDown },
         ]
       : []),
     ...(isAdmin || canBlog('manage_permissions')
@@ -65,6 +67,7 @@ export default function Settings() {
         {isAdmin && activeTab === 'godowns' && <GodownsTab />}
         {isAdmin && activeTab === 'website' && <WebsiteSettingsTab />}
         {isAdmin && activeTab === 'shipping' && <ShippingSettingsTab />}
+        {isAdmin && activeTab === 'image-optimization' && <ImageOptimizationTab />}
         {(isAdmin || canBlog('manage_permissions')) && activeTab === 'blog-permissions' && <BlogPermissionsTab />}
         {activeTab === 'ai-providers' && <AiProvidersTab />}
       </div>

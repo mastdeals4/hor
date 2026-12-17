@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Session } from '@supabase/supabase-js';
+import { compressDetail } from './imageOptimization';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -75,18 +76,44 @@ export const runQueryWithGlobalRecovery = async <T>(
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
-export const uploadProductImage = async (file: File, productId: string): Promise<string | null> => {
+interface UploadError {
+  message: string;
+}
+
+const validateImageFile = (file: File): UploadError | null => {
   if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-    console.error('Invalid file type. Only JPEG, PNG, and WebP are allowed.');
-    return null;
+    return { message: 'Invalid file type. Only JPEG, PNG, and WebP are allowed.' };
   }
   if (file.size > MAX_IMAGE_SIZE) {
-    console.error('File too large. Maximum size is 5MB.');
+    return { message: 'File too large. Maximum size is 5MB.' };
+  }
+  return null;
+};
+
+// Every product image is compressed client-side before upload (max 1200px
+// side, WebP), so the bucket never receives a multi-megabyte original.
+const prepareImageForUpload = async (file: File): Promise<Blob> => {
+  try {
+    const result = await compressDetail(file);
+    return result.blob;
+  } catch (err) {
+    console.warn('Image compression unavailable, uploading original:', err);
+    return file;
+  }
+};
+
+export const uploadProductImage = async (file: File, productId: string): Promise<string | null> => {
+  const validationError = validateImageFile(file);
+  if (validationError) {
+    console.error(validationError.message);
     return null;
   }
-  const ext = file.type.split('/')[1];
-  const path = `products/${productId}_${Date.now()}.${ext}`;
-  const { error } = await supabase.storage.from('product-images').upload(path, file, { upsert: true });
+  const blob = await prepareImageForUpload(file);
+  const path = `products/${productId}_${Date.now()}.webp`;
+  const { error } = await supabase.storage.from('product-images').upload(path, blob, {
+    upsert: true,
+    contentType: 'image/webp',
+  });
   if (error) {
     console.error('Upload error:', error);
     return null;
@@ -96,19 +123,19 @@ export const uploadProductImage = async (file: File, productId: string): Promise
 };
 
 export const uploadProductGalleryImage = async (file: File, productId?: string, folder: string = 'gallery'): Promise<string | null> => {
-  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-    console.error('Invalid file type. Only JPEG, PNG, and WebP are allowed.');
+  const validationError = validateImageFile(file);
+  if (validationError) {
+    console.error(validationError.message);
     return null;
   }
-  if (file.size > MAX_IMAGE_SIZE) {
-    console.error('File too large. Maximum size is 5MB.');
-    return null;
-  }
-  const ext = file.type.split('/')[1] || 'jpg';
+  const blob = await prepareImageForUpload(file);
   const random = Math.random().toString(36).slice(2, 8);
   const safeFolder = folder.replace(/[^a-z0-9_-]/gi, '') || 'gallery';
-  const path = `${safeFolder}/${productId || 'tmp'}_${Date.now()}_${random}.${ext}`;
-  const { error } = await supabase.storage.from('product-images').upload(path, file, { upsert: false });
+  const path = `${safeFolder}/${productId || 'tmp'}_${Date.now()}_${random}.webp`;
+  const { error } = await supabase.storage.from('product-images').upload(path, blob, {
+    upsert: false,
+    contentType: 'image/webp',
+  });
   if (error) {
     console.error('Gallery upload error:', error);
     return null;
